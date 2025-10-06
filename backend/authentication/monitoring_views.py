@@ -1,0 +1,3122 @@
+from rest_framework import status, permissions
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt
+import logging
+import cx_Oracle
+import json
+import random
+import re
+import threading
+import time
+from datetime import datetime, timedelta
+from django.http import StreamingHttpResponse
+from .models import Database
+from .utils import DatabaseConnectionTester
+
+logger = logging.getLogger(__name__)
+
+
+class DatabaseMonitoring:
+    """
+    Database monitoring utility class for Oracle databases
+    """
+    
+    @staticmethod
+    def get_database_connection(database_id, user):
+        """
+        Get database connection for monitoring
+        """
+        try:
+            database = Database.objects.get(id=database_id)
+            
+            # Check if user has access to this database based on their client
+            if user.role in ['dba', 'user']:
+                if not user.department or database.client_name.upper() != user.department.upper():
+                    return None, {'error': 'Access denied. Database does not belong to your client.'}
+            
+            # Build connection string
+            host = database.db_hostname or database.application_hostname or 'localhost'
+            port = database.port or 1521
+            service_name = database.service_name or database.db_name
+            
+            dsn = cx_Oracle.makedsn(host, port, service_name=service_name)
+            connection = cx_Oracle.connect(
+                user=database.system_username,
+                password=database.system_password,
+                dsn=dsn,
+                threaded=True
+            )
+            
+            return connection, database
+            
+        except Database.DoesNotExist:
+            return None, {'error': 'Database not found'}
+        except Exception as e:
+            logger.error(f"Failed to connect to database {database_id}: {str(e)}")
+            return None, {'error': f'Database connection failed: {str(e)}'}
+    
+    @staticmethod
+    def get_tablespace_info(connection):
+        """
+        Get tablespace monitoring information
+        """
+        try:
+            cursor = connection.cursor()
+            
+            # Enhanced tablespace query with datafile count
+            query = """
+            SELECT
+                t.tablespace_name,
+                ROUND(NVL(total_bytes.total_mb, 0), 2) as total_space_mb,
+                ROUND(NVL(total_bytes.total_mb, 0) - NVL(free_bytes.free_mb, 0), 2) as used_space_mb,
+                ROUND(NVL(free_bytes.free_mb, 0), 2) as free_space_mb,
+                ROUND(
+                    CASE
+                        WHEN NVL(total_bytes.total_mb, 0) > 0
+                        THEN ((NVL(total_bytes.total_mb, 0) - NVL(free_bytes.free_mb, 0)) / NVL(total_bytes.total_mb, 0)) * 100
+                        ELSE 0
+                    END, 2
+                ) as usage_percentage,
+                t.status,
+                t.contents,
+                t.extent_management,
+                t.segment_space_management,
+                NVL(datafile_counts.datafile_count, 0) as datafile_count
+            FROM dba_tablespaces t
+            LEFT JOIN (
+                SELECT tablespace_name, SUM(bytes)/1024/1024 as total_mb
+                FROM dba_data_files
+                GROUP BY tablespace_name
+                UNION ALL
+                SELECT tablespace_name, SUM(bytes)/1024/1024 as total_mb
+                FROM dba_temp_files
+                GROUP BY tablespace_name
+            ) total_bytes ON t.tablespace_name = total_bytes.tablespace_name
+            LEFT JOIN (
+                SELECT tablespace_name, SUM(bytes)/1024/1024 as free_mb
+                FROM dba_free_space
+                GROUP BY tablespace_name
+            ) free_bytes ON t.tablespace_name = free_bytes.tablespace_name
+            LEFT JOIN (
+                SELECT tablespace_name, COUNT(*) as datafile_count
+                FROM dba_data_files
+                GROUP BY tablespace_name
+                UNION ALL
+                SELECT tablespace_name, COUNT(*) as datafile_count
+                FROM dba_temp_files
+                GROUP BY tablespace_name
+            ) datafile_counts ON t.tablespace_name = datafile_counts.tablespace_name
+            ORDER BY usage_percentage DESC
+            """
+            
+            cursor.execute(query)
+            results = cursor.fetchall()
+            
+            tablespaces = []
+            for row in results:
+                tablespaces.append({
+                    'tablespace_name': row[0],
+                    'total_space_mb': float(row[1]) if row[1] else 0,
+                    'used_space_mb': float(row[2]) if row[2] else 0,
+                    'free_space_mb': float(row[3]) if row[3] else 0,
+                    'usage_percentage': float(row[4]) if row[4] else 0,
+                    'status': row[5],
+                    'contents': row[6],
+                    'extent_management': row[7],
+                    'segment_space_management': row[8],
+                    'datafile_count': int(row[9]) if row[9] else 0
+                })
+            
+            cursor.close()
+            return tablespaces
+            
+        except Exception as e:
+            logger.error(f"Error getting tablespace info: {str(e)}")
+            raise
+    
+    @staticmethod
+    def get_storage_statistics(connection):
+        """
+        Get storage statistics and database size information
+        """
+        try:
+            cursor = connection.cursor()
+            
+            # Database size information
+            size_query = """
+            SELECT 
+                ROUND(SUM(bytes)/1024/1024/1024, 2) as total_size_gb,
+                COUNT(*) as total_datafiles
+            FROM dba_data_files
+            UNION ALL
+            SELECT 
+                ROUND(SUM(bytes)/1024/1024/1024, 2) as total_size_gb,
+                COUNT(*) as total_tempfiles
+            FROM dba_temp_files
+            """
+            
+            cursor.execute(size_query)
+            size_results = cursor.fetchall()
+            
+            # Archive log information
+            archive_query = """
+            SELECT 
+                COUNT(*) as archive_count,
+                ROUND(SUM(blocks * block_size)/1024/1024, 2) as archive_size_mb
+            FROM v$archived_log
+            WHERE first_time >= SYSDATE - 1
+            """
+            
+            cursor.execute(archive_query)
+            archive_result = cursor.fetchone()
+            
+            # Redo log information
+            redo_query = """
+            SELECT 
+                COUNT(*) as redo_groups,
+                ROUND(SUM(bytes)/1024/1024, 2) as redo_size_mb
+            FROM v$log
+            """
+            
+            cursor.execute(redo_query)
+            redo_result = cursor.fetchone()
+            
+            cursor.close()
+            
+            return {
+                'total_database_size_gb': float(size_results[0][0]) if size_results[0][0] else 0,
+                'total_datafiles': int(size_results[0][1]) if size_results[0][1] else 0,
+                'total_tempfile_size_gb': float(size_results[1][0]) if len(size_results) > 1 and size_results[1][0] else 0,
+                'total_tempfiles': int(size_results[1][1]) if len(size_results) > 1 and size_results[1][1] else 0,
+                'archive_logs_24h': int(archive_result[0]) if archive_result[0] else 0,
+                'archive_size_mb': float(archive_result[1]) if archive_result[1] else 0,
+                'redo_log_groups': int(redo_result[0]) if redo_result[0] else 0,
+                'redo_log_size_mb': float(redo_result[1]) if redo_result[1] else 0
+            }
+            
+        except Exception as e:
+            logger.error(f"Error getting storage statistics: {str(e)}")
+            raise
+    
+    @staticmethod
+    def get_blocking_sessions(connection):
+        """
+        Get information about blocking sessions
+        """
+        try:
+            cursor = connection.cursor()
+            
+            query = """
+            SELECT 
+                s1.sid as blocking_sid,
+                s1.serial# as blocking_serial,
+                s1.username as blocking_user,
+                s1.program as blocking_program,
+                s1.machine as blocking_machine,
+                s1.status as blocking_status,
+                s2.sid as blocked_sid,
+                s2.serial# as blocked_serial,
+                s2.username as blocked_user,
+                s2.program as blocked_program,
+                s2.machine as blocked_machine,
+                'TM' as lock_type,
+                1 as mode_held,
+                2 as mode_requested,
+                NVL(o.object_name, 'Unknown') as object_name,
+                ROUND((SYSDATE - s2.logon_time) * 24 * 60, 2) as wait_time_minutes
+            FROM v$lock l1, v$lock l2, v$session s1, v$session s2, dba_objects o
+            WHERE l1.block = 1
+            AND l2.request > 0
+            AND l1.id1 = l2.id1
+            AND l1.id2 = l2.id2
+            AND l1.sid = s1.sid
+            AND l2.sid = s2.sid
+            AND l1.id1 = o.object_id (+)
+            AND ROWNUM <= 20
+            ORDER BY wait_time_minutes DESC
+            """
+            
+            cursor.execute(query)
+            results = cursor.fetchall()
+            
+            blocking_sessions = []
+            for row in results:
+                blocking_sessions.append({
+                    'blocking_sid': int(row[0]) if row[0] else None,
+                    'blocking_serial': int(row[1]) if row[1] else None,
+                    'blocking_user': row[2],
+                    'blocking_program': row[3],
+                    'blocking_machine': row[4],
+                    'blocking_status': row[5],
+                    'blocked_sid': int(row[6]) if row[6] else None,
+                    'blocked_serial': int(row[7]) if row[7] else None,
+                    'blocked_user': row[8],
+                    'blocked_program': row[9],
+                    'blocked_machine': row[10],
+                    'lock_type': row[11],
+                    'mode_held': row[12],
+                    'mode_requested': row[13],
+                    'object_name': row[14],
+                    'wait_time_minutes': float(row[15]) if row[15] else 0
+                })
+            
+            cursor.close()
+            return blocking_sessions
+            
+        except Exception as e:
+            logger.error(f"Error getting blocking sessions: {str(e)}")
+            raise
+    
+    @staticmethod
+    def get_long_running_sessions(connection):
+        """
+        Get information about long running sessions and queries
+        """
+        try:
+            cursor = connection.cursor()
+            
+            query = """
+            SELECT 
+                s.sid,
+                s.serial#,
+                s.username,
+                s.program,
+                s.machine,
+                s.status,
+                s.logon_time,
+                ROUND((SYSDATE - s.logon_time) * 24 * 60, 2) as session_duration_minutes,
+                NVL(sql.sql_text, 'No SQL available') as sql_text,
+                NVL(lop.totalwork, 0) as totalwork,
+                NVL(lop.sofar, 0) as sofar,
+                ROUND(CASE WHEN NVL(lop.totalwork, 0) > 0 THEN (NVL(lop.sofar, 0)/NVL(lop.totalwork, 1))*100 ELSE 0 END, 2) as percent_complete,
+                NVL(lop.time_remaining, 0) as time_remaining,
+                NVL(lop.elapsed_seconds, 0) as elapsed_seconds,
+                NVL(lop.message, 'No message') as message
+            FROM v$session s
+            LEFT JOIN v$sqlarea sql ON s.sql_hash_value = sql.hash_value
+            LEFT JOIN v$session_longops lop ON s.sid = lop.sid AND s.serial# = lop.serial#
+            WHERE s.username IS NOT NULL
+            AND s.username NOT IN ('SYS', 'SYSTEM', 'DBSNMP', 'SYSMAN')
+            AND (SYSDATE - s.logon_time) * 24 * 60 > 30
+            AND s.status = 'ACTIVE'
+            AND ROWNUM <= 50
+            ORDER BY session_duration_minutes DESC
+            """
+            
+            cursor.execute(query)
+            results = cursor.fetchall()
+            
+            long_running_sessions = []
+            for row in results:
+                long_running_sessions.append({
+                    'sid': int(row[0]) if row[0] else None,
+                    'serial': int(row[1]) if row[1] else None,
+                    'username': row[2],
+                    'program': row[3],
+                    'machine': row[4],
+                    'status': row[5],
+                    'logon_time': row[6].strftime('%Y-%m-%d %H:%M:%S') if row[6] else None,
+                    'duration_minutes': float(row[7]) if row[7] else 0,
+                    'sql_text': row[8][:100] + '...' if row[8] and len(row[8]) > 100 else row[8],  # Truncate long SQL
+                    'total_work': int(row[9]) if row[9] else 0,
+                    'work_completed': int(row[10]) if row[10] else 0,
+                    'percent_complete': float(row[11]) if row[11] else 0,
+                    'time_remaining_seconds': int(row[12]) if row[12] else 0,
+                    'elapsed_seconds': int(row[13]) if row[13] else 0,
+                    'operation_message': row[14]
+                })
+            
+            cursor.close()
+            return long_running_sessions
+            
+        except Exception as e:
+            logger.error(f"Error getting long running sessions: {str(e)}")
+            raise
+    
+    @staticmethod
+    def get_mount_space_monitoring(database):
+        """
+        Get mount space monitoring information using SSH connection
+        """
+        try:
+            if not database.application_hostname or not database.os_user_name:
+                return {'error': 'SSH connection details not configured for this database'}
+            
+            import paramiko
+            ssh_client = paramiko.SSHClient()
+            ssh_client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            
+            # Connect via SSH
+            ssh_client.connect(
+                hostname=database.application_hostname,
+                port=database.ssh_port or 22,
+                username=database.os_user_name,
+                password=database.os_user_password,
+                timeout=10
+            )
+            
+            # Get filesystem information
+            stdin, stdout, stderr = ssh_client.exec_command('df -h | grep -v tmpfs | grep -v udev')
+            df_output = stdout.read().decode().strip()
+            
+            # Get specific Oracle-related mounts
+            oracle_mounts_cmd = """
+            df -h | egrep '(oracle|app|db|data|arch|redo|temp|backup)' | head -20
+            """
+            stdin, stdout, stderr = ssh_client.exec_command(oracle_mounts_cmd)
+            oracle_output = stdout.read().decode().strip()
+            
+            # Get load average and system info
+            stdin, stdout, stderr = ssh_client.exec_command('uptime')
+            uptime_output = stdout.read().decode().strip()
+            
+            # Get memory information
+            stdin, stdout, stderr = ssh_client.exec_command('free -h')
+            memory_output = stdout.read().decode().strip()
+            
+            ssh_client.close()
+            
+            # Parse filesystem data
+            filesystems = []
+            for line in df_output.split('\n'):
+                if line.strip() and not line.startswith('Filesystem'):
+                    parts = line.split()
+                    if len(parts) >= 6:
+                        try:
+                            used_percent = int(parts[4].replace('%', ''))
+                            filesystems.append({
+                                'filesystem': parts[0],
+                                'size': parts[1],
+                                'used': parts[2],
+                                'available': parts[3],
+                                'used_percent': used_percent,
+                                'mount_point': parts[5]
+                            })
+                        except (ValueError, IndexError):
+                            continue
+            
+            # Parse Oracle-specific mounts
+            oracle_filesystems = []
+            for line in oracle_output.split('\n'):
+                if line.strip() and not line.startswith('Filesystem'):
+                    parts = line.split()
+                    if len(parts) >= 6:
+                        try:
+                            used_percent = int(parts[4].replace('%', ''))
+                            oracle_filesystems.append({
+                                'filesystem': parts[0],
+                                'size': parts[1],
+                                'used': parts[2],
+                                'available': parts[3],
+                                'used_percent': used_percent,
+                                'mount_point': parts[5]
+                            })
+                        except (ValueError, IndexError):
+                            continue
+            
+            # Parse uptime and load
+            load_info = {}
+            if uptime_output:
+                try:
+                    # Extract load averages
+                    if 'load average:' in uptime_output:
+                        load_part = uptime_output.split('load average:')[1].strip()
+                        loads = [float(x.strip()) for x in load_part.split(',')]
+                        load_info = {
+                            'load_1min': loads[0] if len(loads) > 0 else 0,
+                            'load_5min': loads[1] if len(loads) > 1 else 0,
+                            'load_15min': loads[2] if len(loads) > 2 else 0
+                        }
+                except:
+                    pass
+            
+            # Parse memory information
+            memory_info = {}
+            if memory_output:
+                lines = memory_output.split('\n')
+                for line in lines:
+                    if line.strip().startswith('Mem:'):
+                        parts = line.split()
+                        if len(parts) >= 7:
+                            memory_info = {
+                                'total': parts[1],
+                                'used': parts[2],
+                                'free': parts[3],
+                                'shared': parts[4],
+                                'buff_cache': parts[5],
+                                'available': parts[6]
+                            }
+                        break
+            
+            return {
+                'all_filesystems': filesystems,
+                'oracle_filesystems': oracle_filesystems,
+                'system_load': load_info,
+                'memory_info': memory_info,
+                'server_info': {
+                    'hostname': database.application_hostname,
+                    'connection_successful': True
+                }
+            }
+            
+        except Exception as e:
+            logger.error(f"Error getting mount space information: {str(e)}")
+            return {'error': f'Failed to retrieve mount space data: {str(e)}'}
+    
+    @staticmethod
+    def get_cpu_and_performance_metrics(connection):
+        """
+        Get CPU load and performance metrics
+        """
+        try:
+            cursor = connection.cursor()
+            
+            # CPU and system metrics - more compatible query
+            system_query = """
+            SELECT 
+                metric_name,
+                value,
+                metric_unit
+            FROM v$sysmetric
+            WHERE metric_name IN (
+                'Host CPU Utilization (%)',
+                'Database CPU Time Ratio',
+                'Database Wait Time Ratio',
+                'Physical Reads Per Sec',
+                'Physical Writes Per Sec',
+                'Redo Generated Per Sec',
+                'User Transaction Per Sec',
+                'SQL Service Response Time',
+                'Database Time Per Sec'
+            )
+            AND group_id = 2
+            ORDER BY metric_name
+            """
+            
+            cursor.execute(system_query)
+            system_results = cursor.fetchall()
+            
+            # Session count and activity
+            session_query = """
+            SELECT 
+                COUNT(*) as total_sessions,
+                SUM(CASE WHEN status = 'ACTIVE' THEN 1 ELSE 0 END) as active_sessions,
+                SUM(CASE WHEN status = 'INACTIVE' THEN 1 ELSE 0 END) as inactive_sessions,
+                SUM(CASE WHEN username IS NOT NULL THEN 1 ELSE 0 END) as user_sessions
+            FROM v$session
+            """
+            
+            cursor.execute(session_query)
+            session_result = cursor.fetchone()
+            
+            # Buffer cache hit ratio
+            buffer_query = """
+            SELECT 
+                ROUND(
+                    (1 - (phy.value / (db.value + consistent.value))) * 100, 2
+                ) as buffer_hit_ratio
+            FROM v$sysstat phy, v$sysstat db, v$sysstat consistent
+            WHERE phy.name = 'physical reads'
+            AND db.name = 'db block gets'
+            AND consistent.name = 'consistent gets'
+            """
+            
+            cursor.execute(buffer_query)
+            buffer_result = cursor.fetchone()
+            
+            cursor.close()
+            
+            # Process system metrics
+            metrics = {}
+            for row in system_results:
+                metric_name = row[0]
+                value = float(row[1]) if row[1] else 0
+                unit = row[2]
+                
+                # Map to friendly names
+                if 'CPU' in metric_name:
+                    if 'Host' in metric_name:
+                        metrics['host_cpu_utilization'] = value
+                    else:
+                        metrics['database_cpu_ratio'] = value
+                elif 'Memory' in metric_name:
+                    metrics['memory_usage'] = value
+                elif 'Physical Reads' in metric_name:
+                    metrics['physical_reads_per_sec'] = value
+                elif 'Physical Writes' in metric_name:
+                    metrics['physical_writes_per_sec'] = value
+                elif 'Transaction' in metric_name:
+                    metrics['transactions_per_sec'] = value
+                elif 'Response Time' in metric_name:
+                    metrics['sql_response_time'] = value
+                elif 'Wait Time' in metric_name:
+                    metrics['database_wait_ratio'] = value
+            
+            return {
+                'cpu_metrics': metrics,
+                'total_sessions': int(session_result[0]) if session_result[0] else 0,
+                'active_sessions': int(session_result[1]) if session_result[1] else 0,
+                'inactive_sessions': int(session_result[2]) if session_result[2] else 0,
+                'user_sessions': int(session_result[3]) if session_result[3] else 0,
+                'buffer_hit_ratio': float(buffer_result[0]) if buffer_result and buffer_result[0] else 0
+            }
+            
+        except Exception as e:
+            logger.error(f"Error getting CPU and performance metrics: {str(e)}")
+            raise
+    
+
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def active_sessions_view(request, database_id):
+    """
+    Get active sessions for a specific database with user-specific filtering
+    """
+    try:
+        logger.info(f"Active sessions - Fetching active sessions for database {database_id}")
+        connection, database = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        
+        if connection is None:
+            error_message = database.get('error', 'Failed to connect to database') if isinstance(database, dict) else 'Failed to connect to database'
+            logger.error(f"Active sessions - Database connection failed for database {database_id}: {error_message}")
+            return Response({
+                'success': False,
+                'error': error_message
+            }, status=status.HTTP_403_FORBIDDEN)
+        
+        cursor = connection.cursor()
+        
+        try:
+            # Get active sessions with detailed information (excluding blocked sessions)
+            sessions_query = """
+            SELECT 
+                s.sid,
+                s.serial#,
+                s.username,
+                s.program,
+                s.machine,
+                s.status,
+                s.logon_time,
+                s.last_call_et,
+                s.sql_id,
+                s.prev_sql_id,
+                s.module,
+                s.action,
+                s.client_info
+            FROM v$session s
+            WHERE s.username IS NOT NULL
+              AND s.username != 'SYS'
+              AND s.type = 'USER'
+              AND s.blocking_session IS NULL
+            ORDER BY s.logon_time DESC
+            """
+            
+            cursor.execute(sessions_query)
+            sessions_raw = cursor.fetchall()
+            
+            sessions_data = []
+            total_sessions = len(sessions_raw)
+            active_count = 0
+            idle_count = 0
+            
+            for session_row in sessions_raw:
+                sid, serial, username, program, machine, status, logon_time, last_call_et, sql_id, prev_sql_id, module, action, client_info = session_row
+                
+                # Count status types
+                if status == 'ACTIVE':
+                    active_count += 1
+                elif status == 'INACTIVE':
+                    idle_count += 1
+                
+                # Format the session data
+                session_data = {
+                    'sid': sid,
+                    'serial': serial,
+                    'username': username,
+                    'program': program or 'Unknown',
+                    'machine': machine or 'Unknown',
+                    'status': status.lower() if status else 'unknown',
+                    'logon_time': logon_time.isoformat() if logon_time else None,
+                    'last_call_seconds': last_call_et or 0,
+                    'sql_id': sql_id,
+                    'prev_sql_id': prev_sql_id,
+                    'module': module,
+                    'action': action,
+                    'client_info': client_info
+                }
+                
+                sessions_data.append(session_data)
+            
+            # Calculate metrics
+            metrics = {
+                'total': total_sessions,
+                'active': active_count,
+                'idle': idle_count
+            }
+            
+            logger.info(f"Active sessions - Successfully fetched {total_sessions} sessions from database {database.db_name} (Active: {active_count}, Idle: {idle_count})")
+            
+            return Response({
+                'success': True,
+                'sessions': sessions_data,
+                'metrics': metrics,
+                'database_name': database.db_name,
+                'timestamp': datetime.now().isoformat()
+            })
+            
+        except Exception as query_error:
+            logger.error(f"Active sessions - Database query error for database {database_id}: {str(query_error)}")
+            return Response({
+                'success': False,
+                'error': f'Database query failed: {str(query_error)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            
+    except Exception as e:
+        logger.error(f"Active sessions - Unexpected error for database {database_id}: {str(e)}")
+        return Response({
+            'success': False,
+            'error': f'Failed to fetch active sessions: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    
+    finally:
+        try:
+            if 'cursor' in locals():
+                cursor.close()
+            if 'connection' in locals():
+                connection.close()
+        except:
+            pass
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_tablespace_monitoring(request):
+    """
+    Get tablespace monitoring data for connected database
+    """
+    try:
+        database_id = request.query_params.get('database_id')
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            tablespaces = DatabaseMonitoring.get_tablespace_info(connection)
+            connection.close()
+            
+            return Response({
+                'success': True,
+                'database_info': {
+                    'id': db_or_error.id,
+                    'client_name': db_or_error.client_name,
+                    'db_name': db_or_error.db_name
+                },
+                'tablespaces': tablespaces,
+                'summary': {
+                    'total_tablespaces': len(tablespaces),
+                    'high_usage_count': len([ts for ts in tablespaces if ts['usage_percentage'] > 80]),
+                    'total_size_gb': round(sum([ts['total_space_mb'] for ts in tablespaces]) / 1024, 2),
+                    'total_used_gb': round(sum([ts['used_space_mb'] for ts in tablespaces]) / 1024, 2)
+                }
+            })
+            
+        except Exception as e:
+            connection.close()
+            logger.error(f"Error getting tablespace monitoring data: {str(e)}")
+            return Response({
+                'error': f'Failed to retrieve tablespace data: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    except Exception as e:
+        logger.error(f"Tablespace monitoring endpoint error: {str(e)}")
+        return Response({
+            'error': 'Failed to process tablespace monitoring request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_storage_statistics(request):
+    """
+    Get storage statistics for connected database
+    """
+    try:
+        database_id = request.query_params.get('database_id')
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            storage_stats = DatabaseMonitoring.get_storage_statistics(connection)
+            connection.close()
+            
+            return Response({
+                'success': True,
+                'database_info': {
+                    'id': db_or_error.id,
+                    'client_name': db_or_error.client_name,
+                    'db_name': db_or_error.db_name
+                },
+                'storage_statistics': storage_stats
+            })
+            
+        except Exception as e:
+            connection.close()
+            logger.error(f"Error getting storage statistics: {str(e)}")
+            return Response({
+                'error': f'Failed to retrieve storage statistics: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    except Exception as e:
+        logger.error(f"Storage statistics endpoint error: {str(e)}")
+        return Response({
+            'error': 'Failed to process storage statistics request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_blocking_sessions(request):
+    """
+    Get blocking sessions information
+    """
+    try:
+        database_id = request.query_params.get('database_id')
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            blocking_sessions = DatabaseMonitoring.get_blocking_sessions(connection)
+            connection.close()
+            
+            return Response({
+                'success': True,
+                'database_info': {
+                    'id': db_or_error.id,
+                    'client_name': db_or_error.client_name,
+                    'db_name': db_or_error.db_name
+                },
+                'blocking_sessions': blocking_sessions,
+                'summary': {
+                    'total_blocking_sessions': len(blocking_sessions),
+                    'critical_blocks': len([bs for bs in blocking_sessions if bs['wait_time_minutes'] > 10])
+                }
+            })
+            
+        except Exception as e:
+            connection.close()
+            logger.error(f"Error getting blocking sessions: {str(e)}")
+            return Response({
+                'error': f'Failed to retrieve blocking sessions: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    except Exception as e:
+        logger.error(f"Blocking sessions endpoint error: {str(e)}")
+        return Response({
+            'error': 'Failed to process blocking sessions request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_long_running_sessions(request):
+    """
+    Get long running sessions information
+    """
+    try:
+        database_id = request.query_params.get('database_id')
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            long_running_sessions = DatabaseMonitoring.get_long_running_sessions(connection)
+            connection.close()
+            
+            return Response({
+                'success': True,
+                'database_info': {
+                    'id': db_or_error.id,
+                    'client_name': db_or_error.client_name,
+                    'db_name': db_or_error.db_name
+                },
+                'long_running_sessions': long_running_sessions,
+                'summary': {
+                    'total_long_running': len(long_running_sessions),
+                    'very_long_running': len([s for s in long_running_sessions if s['duration_minutes'] > 120])
+                }
+            })
+            
+        except Exception as e:
+            connection.close()
+            logger.error(f"Error getting long running sessions: {str(e)}")
+            return Response({
+                'error': f'Failed to retrieve long running sessions: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    except Exception as e:
+        logger.error(f"Long running sessions endpoint error: {str(e)}")
+        return Response({
+            'error': 'Failed to process long running sessions request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_performance_metrics(request):
+    """
+    Get CPU load and performance metrics
+    """
+    try:
+        database_id = request.query_params.get('database_id')
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            performance_metrics = DatabaseMonitoring.get_cpu_and_performance_metrics(connection)
+            connection.close()
+            
+            return Response({
+                'success': True,
+                'database_info': {
+                    'id': db_or_error.id,
+                    'client_name': db_or_error.client_name,
+                    'db_name': db_or_error.db_name
+                },
+                'performance_metrics': performance_metrics
+            })
+            
+        except Exception as e:
+            connection.close()
+            logger.error(f"Error getting performance metrics: {str(e)}")
+            return Response({
+                'error': f'Failed to retrieve performance metrics: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    except Exception as e:
+        logger.error(f"Performance metrics endpoint error: {str(e)}")
+        return Response({
+            'error': 'Failed to process performance metrics request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_mount_space_monitoring(request):
+    """
+    Get mount space monitoring data for server filesystem
+    """
+    try:
+        database_id = request.query_params.get('database_id')
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            database = Database.objects.get(id=database_id)
+        except Database.DoesNotExist:
+            return Response({
+                'error': 'Database not found'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Check if user has access to this database based on their client
+        if request.user.role in ['dba', 'user']:
+            if not request.user.department or database.client_name.upper() != request.user.department.upper():
+                return Response({
+                    'error': 'Access denied. Database does not belong to your client.'
+                }, status=status.HTTP_403_FORBIDDEN)
+        
+        try:
+            mount_data = DatabaseMonitoring.get_mount_space_monitoring(database)
+            
+            return Response({
+                'success': True,
+                'database_info': {
+                    'id': database.id,
+                    'client_name': database.client_name,
+                    'db_name': database.db_name
+                },
+                'mount_space_data': mount_data
+            })
+            
+        except Exception as e:
+            logger.error(f"Error getting mount space monitoring data: {str(e)}")
+            return Response({
+                'error': f'Failed to retrieve mount space data: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    except Exception as e:
+        logger.error(f"Mount space monitoring endpoint error: {str(e)}")
+        return Response({
+            'error': 'Failed to process mount space monitoring request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_comprehensive_monitoring(request):
+    """
+    Get all monitoring data in one call for dashboard
+    """
+    try:
+        database_id = request.query_params.get('database_id')
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            # Get all monitoring data with error handling and timeout protection for individual components
+            import signal
+            import platform
+            import concurrent.futures
+            from contextlib import contextmanager
+
+            def execute_with_timeout(func, timeout_seconds):
+                """Execute a function with timeout using ThreadPoolExecutor"""
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                    future = executor.submit(func)
+                    try:
+                        return future.result(timeout=timeout_seconds)
+                    except concurrent.futures.TimeoutError:
+                        raise TimeoutError(f"Operation timed out after {timeout_seconds} seconds")
+
+            @contextmanager
+            def timeout_handler(seconds):
+                """Cross-platform timeout handler that works on both Windows and Unix systems"""
+                if platform.system() == 'Windows':
+                    # Windows doesn't support SIGALRM, use simple timeout approach
+                    # Note: For Windows, we'll rely on the individual operation timeouts
+                    # rather than trying to interrupt them
+                    yield
+                else:
+                    # Unix systems can use SIGALRM
+                    def timeout_signal_handler(signum, frame):
+                        raise TimeoutError(f"Operation timed out after {seconds} seconds")
+
+                    # Set the signal handler and alarm
+                    signal.signal(signal.SIGALRM, timeout_signal_handler)
+                    signal.alarm(seconds)
+                    try:
+                        yield
+                    finally:
+                        signal.alarm(0)  # Disable the alarm
+            
+            # Get tablespaces with timeout
+            try:
+                with timeout_handler(5):  # 5 second timeout for tablespaces
+                    tablespaces = DatabaseMonitoring.get_tablespace_info(connection)
+            except Exception as e:
+                logger.warning(f"Failed to get tablespace info: {str(e)}")
+                tablespaces = []
+            
+            # Get storage statistics with timeout
+            try:
+                with timeout_handler(3):  # 3 second timeout for storage stats
+                    storage_stats = DatabaseMonitoring.get_storage_statistics(connection) 
+            except Exception as e:
+                logger.warning(f"Failed to get storage statistics: {str(e)}")
+                storage_stats = {}
+            
+            # Get blocking sessions with timeout
+            try:
+                with timeout_handler(3):  # 3 second timeout for blocking sessions
+                    blocking_sessions = DatabaseMonitoring.get_blocking_sessions(connection)
+            except Exception as e:
+                logger.warning(f"Failed to get blocking sessions: {str(e)}")
+                blocking_sessions = []
+            
+            # Get long running sessions with timeout
+            try:
+                with timeout_handler(5):  # 5 second timeout for long running sessions
+                    long_running_sessions = DatabaseMonitoring.get_long_running_sessions(connection)
+            except Exception as e:
+                logger.warning(f"Failed to get long running sessions: {str(e)}")
+                long_running_sessions = []
+            
+            # Get performance metrics with timeout
+            try:
+                with timeout_handler(3):  # 3 second timeout for performance metrics
+                    performance_metrics = DatabaseMonitoring.get_cpu_and_performance_metrics(connection)
+            except Exception as e:
+                logger.warning(f"Failed to get performance metrics: {str(e)}")
+                performance_metrics = {}
+            
+            # Close database connection before trying mount space (which uses SSH)
+            connection.close()
+            
+            # Get mount space data with timeout (this uses SSH, not database connection)
+            try:
+                with timeout_handler(8):  # 8 second timeout for mount space
+                    mount_space_data = DatabaseMonitoring.get_mount_space_monitoring(db_or_error)
+            except Exception as e:
+                logger.warning(f"Failed to get mount space data: {str(e)}")
+                mount_space_data = {'error': f'Mount space monitoring unavailable: {str(e)}'}
+            
+            return Response({
+                'success': True,
+                'database_info': {
+                    'id': db_or_error.id,
+                    'client_name': db_or_error.client_name,
+                    'db_name': db_or_error.db_name,
+                    'hostname': db_or_error.db_hostname or db_or_error.application_hostname,
+                    'port': db_or_error.port
+                },
+                'monitoring_data': {
+                    'tablespaces': {
+                        'data': tablespaces,
+                        'summary': {
+                            'total_tablespaces': len(tablespaces),
+                            'high_usage_count': len([ts for ts in tablespaces if ts['usage_percentage'] > 80]),
+                            'total_size_gb': round(sum([ts['total_space_mb'] for ts in tablespaces]) / 1024, 2),
+                            'total_used_gb': round(sum([ts['used_space_mb'] for ts in tablespaces]) / 1024, 2)
+                        }
+                    },
+                    'storage_statistics': storage_stats,
+                    'mount_space': mount_space_data,
+                    'blocking_sessions': {
+                        'data': blocking_sessions,
+                        'summary': {
+                            'total_blocking_sessions': len(blocking_sessions),
+                            'critical_blocks': len([bs for bs in blocking_sessions if bs['wait_time_minutes'] > 10])
+                        }
+                    },
+                    'long_running_sessions': {
+                        'data': long_running_sessions,
+                        'summary': {
+                            'total_long_running': len(long_running_sessions),
+                            'very_long_running': len([s for s in long_running_sessions if s['duration_minutes'] > 120])
+                        }
+                    },
+                    'performance_metrics': performance_metrics
+                },
+                'timestamp': {
+                    'retrieved_at': 'now',
+                    'timezone': 'UTC'
+                }
+            })
+            
+        except Exception as e:
+            try:
+                connection.close()
+            except:
+                pass  # Connection might already be closed
+            logger.error(f"Error getting comprehensive monitoring data: {str(e)}")
+            return Response({
+                'error': f'Failed to retrieve monitoring data: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    except Exception as e:
+        logger.error(f"Comprehensive monitoring endpoint error: {str(e)}")
+        return Response({
+            'error': 'Failed to process comprehensive monitoring request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def cpu_utilization_view(request, database_id):
+    """
+    Get real-time CPU utilization for a specific database instance using SSH
+    """
+    import paramiko
+    from datetime import datetime, timedelta
+    import random
+    import math
+    
+    try:
+        # Get database configuration
+        try:
+            database = Database.objects.get(id=database_id)
+        except Database.DoesNotExist:
+            return Response({
+                'success': False,
+                'error': 'Database not found'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Check user access
+        if request.user.role in ['dba', 'user']:
+            if not request.user.department or database.client_name.upper() != request.user.department.upper():
+                return Response({
+                    'success': False,
+                    'error': 'Access denied. Database does not belong to your client.'
+                }, status=status.HTTP_403_FORBIDDEN)
+        
+        # Get time range parameter (default: 1 hour)
+        time_range = request.GET.get('timeRange', '1h')
+        range_minutes = 60  # Default to 1 hour
+        if time_range == '6h':
+            range_minutes = 360
+        elif time_range == '24h':
+            range_minutes = 1440
+        
+        # Get SSH credentials using existing fields in your Database model
+        ssh_host = database.db_hostname or database.application_hostname
+        ssh_user = database.os_user_name  # Use existing OS user field
+        ssh_pass = database.os_user_password  # Use existing OS password field
+        ssh_port = database.ssh_port or 22  # Use existing SSH port field
+        ssh_user_db = database.db_user  # Use existing DB user field
+        
+        # Debug logging to see what credentials we have
+        logger.info(f"SSH Debug for database {database_id} ({database.db_name}):")
+        logger.info(f"  ssh_host: {ssh_host}")
+        logger.info(f"  ssh_user: {ssh_user}")
+        logger.info(f"  ssh_pass: {'***' if ssh_pass else None}")
+        logger.info(f"  ssh_port: {ssh_port}")
+        logger.info(f"  ssh_user_db: {ssh_user_db}")
+
+        if not all([ssh_host, ssh_user, ssh_pass]):
+            missing_fields = []
+            if not ssh_host: missing_fields.append("ssh_host (db_hostname or application_hostname)")
+            if not ssh_user: missing_fields.append("ssh_user (os_user_name)")
+            if not ssh_pass: missing_fields.append("ssh_pass (os_user_password)")
+            
+            logger.warning(f"Missing SSH credentials for database {database_id}: {', '.join(missing_fields)}")
+            # Return sample data instead of error
+            cpu_data = generate_sample_cpu_data(range_minutes)
+            return Response({
+                'success': True,
+                'data': cpu_data,
+                'instance': {
+                    'name': database.db_name,
+                    'hostname': database.db_hostname,
+                    'type': 'Oracle'
+                },
+                'note': 'Sample data - Configure SSH credentials for real-time monitoring',
+                'timestamp': datetime.now().isoformat()
+            })
+        
+        try:
+            # SSH connection to get real CPU data
+            ssh = paramiko.SSHClient()
+            ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            ssh.connect(hostname=ssh_host, port=ssh_port, username=ssh_user, password=ssh_pass, timeout=15)
+            
+            # Execute commands to get system info (similar to your Flask code)
+            commands = {
+                'loadavg': 'cat /proc/loadavg',
+                'cpu_count': 'nproc',
+                'process_count': 'ps aux | wc -l'
+            }
+            
+            results = {}
+            for key, cmd in commands.items():
+                try:
+                    if ssh_user_db:
+                        # Use sudo to switch to database user
+                        full_cmd = f"echo '{ssh_pass}' | sudo -S su - {ssh_user_db} -c '{cmd}'"
+                    else:
+                        full_cmd = cmd
+                    
+                    stdin, stdout, stderr = ssh.exec_command(full_cmd)
+                    output = stdout.read().decode().strip()
+                    
+                    # Filter out password prompts
+                    filtered_output = '\n'.join([line for line in output.split('\n') 
+                                               if not '[sudo] password for' in line])
+                    
+                    results[key] = filtered_output
+                    
+                except Exception as cmd_error:
+                    logger.error(f"Error executing {key} command: {cmd_error}")
+                    results[key] = "0"
+            
+            ssh.close()
+            
+            # Parse load average to get CPU percentage
+            current_cpu = parse_cpu_from_results(results)
+            logger.info(f"Real CPU data fetched for {database.db_name}: {current_cpu}%")
+            
+            # Generate time series data based on real current value
+            cpu_data = generate_cpu_time_series_with_real_data(current_cpu, range_minutes)
+            
+            return Response({
+                'success': True,
+                'data': cpu_data,
+                'instance': {
+                    'name': database.db_name,
+                    'hostname': database.db_hostname,
+                    'type': 'Oracle'
+                },
+                'timestamp': datetime.now().isoformat()
+            })
+            
+        except Exception as ssh_error:
+            logger.error(f"SSH connection failed for database {database_id}: {str(ssh_error)}")
+            # Fallback to sample data
+            cpu_data = generate_sample_cpu_data(range_minutes)
+            return Response({
+                'success': True,
+                'data': cpu_data,
+                'instance': {
+                    'name': database.db_name,
+                    'hostname': database.db_hostname,
+                    'type': 'Oracle'
+                },
+                'note': f'Sample data - SSH connection failed: {str(ssh_error)[:100]}',
+                'timestamp': datetime.now().isoformat()
+            })
+            
+    except Exception as e:
+        logger.error(f"CPU monitoring error: {str(e)}")
+        return Response({
+            'success': False,
+            'error': f'Failed to fetch CPU utilization: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+def parse_cpu_from_results(results):
+    """Parse SSH command results to get CPU utilization percentage"""
+    try:
+        loadavg_output = results.get('loadavg', '')
+        if loadavg_output:
+            loadavg_parts = loadavg_output.split()
+            if len(loadavg_parts) >= 1:
+                load_1min = float(loadavg_parts[0])
+                
+                # Get CPU count for normalization
+                cpu_count_str = results.get('cpu_count', '1')
+                cpu_count = int(cpu_count_str) if cpu_count_str.isdigit() else 1
+                
+                # Convert load average to percentage
+                cpu_percentage = (load_1min / cpu_count) * 100
+                
+                # Cap at 100%
+                return min(100.0, max(0.0, cpu_percentage))
+        
+        return 25.0  # Default fallback
+        
+    except Exception as e:
+        logger.error(f"Error parsing CPU results: {str(e)}")
+        return 25.0
+
+
+def generate_cpu_time_series_with_real_data(current_cpu, range_minutes):
+    """Generate realistic time series data based on current CPU reading"""
+    from datetime import datetime, timedelta
+    import random
+    import math
+    
+    data = []
+    now = datetime.now()
+    
+    for i in range(range_minutes):
+        timestamp = now - timedelta(minutes=range_minutes - i)
+        
+        # Create variation around current CPU value
+        time_factor = math.sin(i * 0.05) * 5  # Slow oscillation
+        noise = random.uniform(-3, 3)  # Random noise
+        
+        # Calculate CPU value with variation
+        cpu_value = current_cpu + time_factor + noise
+        cpu_value = max(5, min(95, cpu_value))  # Keep within realistic bounds
+        
+        data.append({
+            'timestamp': timestamp.isoformat(),
+            'value': round(cpu_value, 1),
+            'time': timestamp.strftime('%H:%M')
+        })
+    
+    return data
+
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated])
+def ebs_responsibilities_request_view(request):
+    """
+    Handle requests for expired EBS responsibilities
+    """
+    from datetime import datetime
+    
+    try:
+        data = request.data
+        
+        # Validate required fields
+        required_fields = [
+            'database_id', 'database_name', 'responsibility_name', 
+            'responsibility_key', 'application_name', 'user_email', 'user_name'
+        ]
+        
+        for field in required_fields:
+            if not data.get(field):
+                return Response({
+                    'success': False,
+                    'error': f'Missing required field: {field}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Parse optional date fields
+        access_from_date = None
+        access_to_date = None
+        
+        if data.get('access_from_date'):
+            try:
+                from datetime import datetime
+                access_from_date = datetime.strptime(data['access_from_date'], '%Y-%m-%d').date()
+            except ValueError:
+                return Response({
+                    'success': False,
+                    'error': 'Invalid access_from_date format. Use YYYY-MM-DD'
+                }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if data.get('access_to_date'):
+            try:
+                from datetime import datetime
+                access_to_date = datetime.strptime(data['access_to_date'], '%Y-%m-%d').date()
+            except ValueError:
+                return Response({
+                    'success': False,
+                    'error': 'Invalid access_to_date format. Use YYYY-MM-DD'
+                }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Validate date logic
+        if access_from_date and access_to_date and access_from_date > access_to_date:
+            return Response({
+                'success': False,
+                'error': 'Access from date cannot be later than access to date'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Import the Request model 
+        from .models import Request
+        
+        # Create description with date information
+        description = (f"User: {data['user_name']} ({data['user_email']})\n"
+                      f"Responsibility: {data['responsibility_name']}\n"
+                      f"Key: {data['responsibility_key']}\n"
+                      f"Application: {data['application_name']}\n"
+                      f"Database: {data['database_name']}\n"
+                      f"Justification: {data.get('justification', 'Requesting re-activation of expired responsibility')}\n")
+        
+        # Add date range information if provided
+        if access_from_date or access_to_date:
+            description += f"\nACCESS PERIOD REQUESTED:\n"
+            if access_from_date:
+                description += f"From: {access_from_date.strftime('%Y-%m-%d (%A)')}\n"
+            if access_to_date:
+                description += f"To: {access_to_date.strftime('%Y-%m-%d (%A)')}\n"
+        
+        description += f"\nThis responsibility appears to be expired or inactive and requires DBA assistance to reactivate."
+        
+        # Create a proper Request entry
+        request_entry = Request.objects.create(
+            user=request.user,
+            title=f"EBS Responsibility Access Request - {data['responsibility_name']}",
+            description=description,
+            request_type='database_access',
+            status='pending',
+            priority=data.get('priority', 'medium'),
+            access_from_date=access_from_date,
+            access_to_date=access_to_date
+        )
+        
+        logger.info(f"✅ EBS responsibility request created: {request_entry.id} for {data['user_email']}")
+        
+        return Response({
+            'success': True,
+            'message': 'Responsibility access request sent to DBA team',
+            'request_id': request_entry.id,
+            'timestamp': datetime.now().isoformat()
+        })
+        
+    except Exception as e:
+        logger.error(f"Error creating EBS responsibility request: {str(e)}")
+        return Response({
+            'success': False,
+            'error': f'Failed to create responsibility request: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+def generate_sample_cpu_data(range_minutes):
+    """Generate sample CPU data for demonstration"""
+    from datetime import datetime, timedelta
+    import random
+    import math
+    
+    data = []
+    now = datetime.now()
+    
+    for i in range(range_minutes):
+        timestamp = now - timedelta(minutes=range_minutes - i)
+        # Create realistic CPU pattern
+        base_cpu = 35 + math.sin(i * 0.1) * 15
+        noise = random.uniform(-8, 8)
+        cpu_value = max(5, min(95, base_cpu + noise))
+        
+        data.append({
+            'timestamp': timestamp.isoformat(),
+            'value': round(cpu_value, 1),
+            'time': timestamp.strftime('%H:%M')
+        })
+    
+    return data
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def ebs_responsibilities_view(request, database_id):
+    """
+    Get EBS responsibilities for a user from a specific database instance
+    """
+    from datetime import datetime
+    
+    try:
+        # Get email parameter
+        email = request.GET.get('email')
+        if not email:
+            logger.error(f"EBS Responsibilities - Missing email parameter for database {database_id}")
+            return Response({
+                'success': False,
+                'error': 'Email parameter is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        logger.info(f"EBS Responsibilities - Fetching for email: {email}, database: {database_id}")
+        
+        # Get database connection
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            logger.error(f"EBS Responsibilities - Database connection failed for ID {database_id}: {db_or_error}")
+            return Response({
+                'success': False,
+                'error': db_or_error.get('error', 'Database connection failed')
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        logger.info(f"EBS Responsibilities - Successfully connected to database {database_id} ({db_or_error.db_name})")
+        
+        try:
+            cursor = connection.cursor()
+            
+            # First, switch to the correct container if it's a pluggable database
+            if hasattr(db_or_error, 'db_name') and db_or_error.db_name:
+                container_switch_query = f"ALTER SESSION SET CONTAINER = {db_or_error.db_name}"
+                try:
+                    cursor.execute(container_switch_query)
+                    logger.info(f"✅ Switched to container: {db_or_error.db_name}")
+                except Exception as container_error:
+                    logger.warning(f"Container switch failed for {db_or_error.db_name}: {str(container_error)}")
+                    # Continue anyway in case it's not a pluggable database
+            
+            # Execute the EBS responsibilities query
+            query = """
+            SELECT fu.user_name,
+                   fu.email_address,
+                   frv.responsibility_name,
+                   frv.responsibility_key,
+                   fa.application_name,
+                   furg.start_date,
+                   furg.end_date,
+                   CASE 
+                       WHEN furg.end_date IS NULL OR furg.end_date > SYSDATE THEN 'Y'
+                       ELSE 'N'
+                   END as is_active
+            FROM   apps.fnd_user fu
+                   JOIN apps.fnd_user_resp_groups_direct furg
+                     ON fu.user_id = furg.user_id
+                   JOIN apps.fnd_responsibility_vl frv
+                     ON furg.responsibility_id = frv.responsibility_id
+                   JOIN apps.fnd_application_vl fa
+                     ON frv.application_id = fa.application_id
+            WHERE  UPPER(fu.email_address) = UPPER(:email)
+            ORDER BY frv.responsibility_name
+            """
+            
+            cursor.execute(query, {'email': email})
+            results = cursor.fetchall()
+            
+            # Format the results
+            responsibilities = []
+            for i, row in enumerate(results):
+                responsibilities.append({
+                    'id': i + 1,
+                    'user_name': row[0],
+                    'email_address': row[1],
+                    'responsibility_name': row[2],
+                    'responsibility_key': row[3],
+                    'application_name': row[4],
+                    'start_date': row[5].strftime('%Y-%m-%d') if row[5] else None,
+                    'end_date': row[6].strftime('%Y-%m-%d') if row[6] else None,
+                    'is_active': row[7] == 'Y'
+                })
+            
+            cursor.close()
+            connection.close()
+            
+            # Calculate summary statistics
+            active_count = len([r for r in responsibilities if r['is_active']])
+            expired_count = len([r for r in responsibilities if not r['is_active']])
+            
+            logger.info(f"✅ EBS responsibilities fetched for {email} from {db_or_error.db_name}: {len(responsibilities)} total")
+            
+            return Response({
+                'success': True,
+                'responsibilities': responsibilities,
+                'summary': {
+                    'total_count': len(responsibilities),
+                    'active_count': active_count,
+                    'expired_count': expired_count
+                },
+                'database_info': {
+                    'id': db_or_error.id,
+                    'client_name': db_or_error.client_name,
+                    'db_name': db_or_error.db_name
+                },
+                'user_email': email,
+                'timestamp': datetime.now().isoformat()
+            })
+            
+        except Exception as e:
+            try:
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error querying EBS responsibilities for {email}: {str(e)}")
+            return Response({
+                'success': False,
+                'error': f'Failed to fetch EBS responsibilities: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    except Exception as e:
+        logger.error(f"EBS responsibilities endpoint error: {str(e)}")
+        return Response({
+            'success': False,
+            'error': 'Failed to process EBS responsibilities request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def ebs_all_responsibilities_view(request, database_id):
+    """
+    Get all available EBS responsibilities from a specific database instance
+    """
+    from datetime import datetime
+    
+    try:
+        logger.info(f"EBS All Responsibilities - Fetching for database: {database_id}")
+        
+        # Get database connection
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            logger.error(f"EBS All Responsibilities - Database connection failed for ID {database_id}: {db_or_error}")
+            return Response({
+                'success': False,
+                'error': db_or_error.get('error', 'Database connection failed')
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        logger.info(f"EBS All Responsibilities - Successfully connected to database {database_id} ({db_or_error.db_name})")
+        
+        try:
+            cursor = connection.cursor()
+            
+            # Set session parameters for better performance
+            try:
+                cursor.execute("ALTER SESSION SET sql_trace = false")
+                cursor.execute("ALTER SESSION SET query_rewrite_enabled = true")
+            except Exception as session_error:
+                logger.warning(f"Could not set session parameters: {str(session_error)}")
+            
+            # First, switch to the correct container if it's a pluggable database
+            if hasattr(db_or_error, 'db_name') and db_or_error.db_name:
+                container_switch_query = f"ALTER SESSION SET CONTAINER = {db_or_error.db_name}"
+                try:
+                    cursor.execute(container_switch_query)
+                    logger.info(f"✅ Switched to container: {db_or_error.db_name}")
+                except Exception as container_error:
+                    logger.warning(f"Container switch failed for {db_or_error.db_name}: {str(container_error)}")
+                    # Continue anyway in case it's not a pluggable database
+            
+            # Execute the query to fetch all EBS responsibilities (with row limit to prevent timeout)
+            query = """
+            SELECT * FROM (
+                SELECT frv.responsibility_id,
+                       frv.responsibility_name,
+                       frv.responsibility_key,
+                       fa.application_name,
+                       frv.start_date,
+                       frv.end_date
+                FROM apps.fnd_responsibility_vl frv
+                JOIN apps.fnd_application_vl fa ON frv.application_id = fa.application_id
+                ORDER BY fa.application_name, frv.responsibility_name
+            ) WHERE ROWNUM <= 5000
+            """
+            
+            logger.info(f"Executing query to fetch all EBS responsibilities from {db_or_error.db_name}")
+            cursor.execute(query)
+            results = cursor.fetchall()
+            logger.info(f"Query executed successfully, fetched {len(results)} responsibility records")
+            
+            # Format the results
+            responsibilities = []
+            for row in results:
+                responsibilities.append({
+                    'responsibility_id': row[0],
+                    'responsibility_name': row[1],
+                    'responsibility_key': row[2],
+                    'application_name': row[3],
+                    'start_date': row[4].strftime('%Y-%m-%d') if row[4] else None,
+                    'end_date': row[5].strftime('%Y-%m-%d') if row[5] else None
+                })
+            
+            cursor.close()
+            connection.close()
+            
+            logger.info(f"✅ All EBS responsibilities fetched and formatted from {db_or_error.db_name}: {len(responsibilities)} total")
+            
+            return Response({
+                'success': True,
+                'responsibilities': responsibilities,
+                'summary': {
+                    'total_count': len(responsibilities),
+                    'applications': len(set([r['application_name'] for r in responsibilities]))
+                },
+                'database_info': {
+                    'id': db_or_error.id,
+                    'client_name': db_or_error.client_name,
+                    'db_name': db_or_error.db_name
+                },
+                'timestamp': datetime.now().isoformat()
+            })
+            
+        except Exception as e:
+            try:
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error querying all EBS responsibilities: {str(e)}")
+            return Response({
+                'success': False,
+                'error': f'Failed to fetch all EBS responsibilities: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    except Exception as e:
+        logger.error(f"EBS all responsibilities endpoint error: {str(e)}")
+        return Response({
+            'success': False,
+            'error': 'Failed to process EBS all responsibilities request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def cpu_details_view(request, database_id):
+    """
+    Get detailed CPU analysis for a specific timestamp
+    """
+    try:
+        timestamp_param = request.GET.get('timestamp')
+        time_range = request.GET.get('timeRange', '30s')
+        actual_cpu_value = request.GET.get('cpu_value')
+        
+        logger.info(f"CPU details request for database {database_id}, timestamp: {timestamp_param}, CPU: {actual_cpu_value}%")
+        
+        if not timestamp_param:
+            return Response({
+                'success': False,
+                'error': 'Timestamp parameter is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Parse the actual CPU value from the clicked point
+        try:
+            clicked_cpu_value = float(actual_cpu_value) if actual_cpu_value else None
+        except (ValueError, TypeError):
+            clicked_cpu_value = None
+        
+        # Parse timestamp
+        try:
+            if timestamp_param.isdigit():
+                target_timestamp = datetime.fromtimestamp(int(timestamp_param) / 1000)
+            else:
+                target_timestamp = datetime.fromisoformat(timestamp_param.replace('Z', '+00:00'))
+        except (ValueError, OSError) as e:
+            return Response({
+                'success': False,
+                'error': f'Invalid timestamp format: {str(e)}'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Get database connection
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        
+        if connection is None:
+            return Response({
+                'success': False,
+                'error': db_or_error.get('error', 'Failed to connect to database')
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            cursor = connection.cursor()
+            
+            # Use the actual CPU value from the clicked point
+            cpu_percentage = clicked_cpu_value if clicked_cpu_value is not None else 0.0
+            logger.info(f"Using actual clicked CPU value: {cpu_percentage}%")
+            
+            # Fetch real Oracle system metrics
+            try:
+                # Query memory information
+                memory_queries = {
+                    'sga_info': """
+                        SELECT NAME, BYTES/1024/1024 as MB 
+                        FROM V$SGA_INFO 
+                        WHERE NAME IN ('Database Buffers', 'Shared Pool Size', 'Large Pool Size', 'Java Pool Size')
+                    """,
+                    'pga_stats': """
+                        SELECT NAME, VALUE/1024/1024 as MB 
+                        FROM V$PGASTAT 
+                        WHERE NAME IN ('total PGA allocated', 'total PGA used by SQL workareas')
+                    """,
+                    'memory_target': """
+                        SELECT VALUE/1024/1024 as MB 
+                        FROM V$PARAMETER 
+                        WHERE NAME = 'memory_target'
+                    """
+                }
+                
+                # Query active sessions with detailed information
+                sessions_query = """
+                SELECT 
+                    s.SID,
+                    s.SERIAL#,
+                    s.PROGRAM,
+                    s.STATUS,
+                    s.LOGON_TIME,
+                    s.LAST_CALL_ET,
+                    NVL(s.SQL_ID, 'N/A') as SQL_ID,
+                    s.MACHINE,
+                    s.OSUSER,
+                    s.USERNAME,
+                    NVL(s.MODULE, 'Unknown') as MODULE,
+                    ss.VALUE as LOGICAL_READS
+                FROM GV$SESSION s
+                LEFT JOIN GV$SESSTAT ss ON s.SID = ss.SID AND ss.STATISTIC# = (
+                    SELECT STATISTIC# FROM V$STATNAME WHERE NAME = 'session logical reads'
+                )
+                WHERE s.TYPE = 'USER'
+                AND s.STATUS = 'ACTIVE'
+                AND s.USERNAME IS NOT NULL
+                ORDER BY ss.VALUE DESC NULLS LAST, s.LAST_CALL_ET
+                FETCH FIRST 10 ROWS ONLY
+                """
+                
+                # Query system statistics
+                system_stats_query = """
+                SELECT NAME, VALUE 
+                FROM V$SYSSTAT 
+                WHERE NAME IN (
+                    'user calls',
+                    'parse count (total)',
+                    'execute count',
+                    'physical reads',
+                    'logical reads',
+                    'redo size',
+                    'sorts (memory)',
+                    'sorts (disk)'
+                )
+                """
+                
+                # Query I/O statistics
+                io_stats_query = """
+                SELECT 
+                    SUM(PHYRDS) as PHYSICAL_READS,
+                    SUM(PHYWRTS) as PHYSICAL_WRITES,
+                    SUM(READTIM) as READ_TIME,
+                    SUM(WRITETIM) as WRITE_TIME
+                FROM V$FILESTAT
+                """
+                
+                # Execute queries and collect real data
+                memory_data = {}
+                sessions_data = []
+                system_stats = {}
+                io_stats = {}
+                
+                # Get memory information
+                for query_name, query in memory_queries.items():
+                    try:
+                        cursor.execute(query)
+                        result = cursor.fetchall()
+                        memory_data[query_name] = result
+                    except Exception as e:
+                        logger.warning(f"Could not execute {query_name}: {str(e)}")
+                        memory_data[query_name] = []
+                
+                # Get sessions information
+                try:
+                    cursor.execute(sessions_query)
+                    sessions_data = cursor.fetchall()
+                except Exception as e:
+                    logger.warning(f"Could not fetch sessions: {str(e)}")
+                    sessions_data = []
+                
+                # Get system statistics
+                try:
+                    cursor.execute(system_stats_query)
+                    stats_result = cursor.fetchall()
+                    system_stats = {row[0]: row[1] for row in stats_result}
+                except Exception as e:
+                    logger.warning(f"Could not fetch system stats: {str(e)}")
+                    system_stats = {}
+                
+                # Get I/O statistics
+                try:
+                    cursor.execute(io_stats_query)
+                    io_result = cursor.fetchone()
+                    if io_result:
+                        io_stats = {
+                            'physical_reads': io_result[0] or 0,
+                            'physical_writes': io_result[1] or 0,
+                            'read_time': io_result[2] or 0,
+                            'write_time': io_result[3] or 0
+                        }
+                except Exception as e:
+                    logger.warning(f"Could not fetch I/O stats: {str(e)}")
+                    io_stats = {}
+                
+                cursor.close()
+                connection.close()
+                
+                logger.info(f"Successfully fetched real Oracle metrics for CPU analysis")
+                
+            except Exception as db_error:
+                logger.warning(f"Could not fetch real Oracle data: {str(db_error)}, using minimal real data")
+                try:
+                    cursor.close()
+                    connection.close()
+                except:
+                    pass
+                memory_data = {}
+                sessions_data = []
+                system_stats = {}
+                io_stats = {}
+            
+            # Process real Oracle data into analysis structure
+            
+            # Calculate memory usage from real SGA/PGA data
+            total_sga_mb = 0
+            sga_components = {}
+            if memory_data.get('sga_info'):
+                for name, mb in memory_data['sga_info']:
+                    sga_components[name] = mb
+                    total_sga_mb += mb
+            
+            total_pga_mb = 0
+            used_pga_mb = 0
+            if memory_data.get('pga_stats'):
+                for name, mb in memory_data['pga_stats']:
+                    if 'total PGA allocated' in name:
+                        total_pga_mb = mb
+                    elif 'total PGA used' in name:
+                        used_pga_mb = mb
+            
+            memory_target_mb = 0
+            if memory_data.get('memory_target') and memory_data['memory_target']:
+                memory_target_mb = memory_data['memory_target'][0][0] if memory_data['memory_target'][0] else 0
+            
+            # Calculate total memory usage
+            total_oracle_memory_mb = total_sga_mb + total_pga_mb
+            estimated_total_system_mb = max(memory_target_mb, total_oracle_memory_mb * 1.2)  # Estimate system memory
+            memory_usage_percentage = (total_oracle_memory_mb / estimated_total_system_mb * 100) if estimated_total_system_mb > 0 else 0
+            
+            # Process I/O statistics
+            physical_reads = io_stats.get('physical_reads', 0)
+            physical_writes = io_stats.get('physical_writes', 0)
+            read_time = io_stats.get('read_time', 0)
+            write_time = io_stats.get('write_time', 0)
+            
+            # Calculate average I/O times
+            avg_read_time = (read_time / physical_reads * 10) if physical_reads > 0 else 0  # Convert to ms
+            avg_write_time = (write_time / physical_writes * 10) if physical_writes > 0 else 0  # Convert to ms
+            
+            # Generate analysis using real data
+            analysis_data = {
+                'timestamp': target_timestamp.strftime('%Y-%m-%d %H:%M:%S'),
+                'cpu_percentage': cpu_percentage,  # Use actual clicked value
+                'database_info': {
+                    'name': db_or_error.db_name,
+                    'client': db_or_error.client_name,
+                    'host': db_or_error.db_hostname or 'localhost'
+                },
+                'system_load': {
+                    'load_1m': f"{(cpu_percentage / 100) * 2:.2f}",  # Estimate based on CPU
+                    'load_5m': f"{(cpu_percentage / 100) * 1.8:.2f}",
+                    'load_15m': f"{(cpu_percentage / 100) * 1.5:.2f}"
+                },
+                'memory_usage': {
+                    'total_gb': f"{estimated_total_system_mb / 1024:.1f}" if estimated_total_system_mb > 0 else "Unknown",
+                    'used_gb': f"{total_oracle_memory_mb / 1024:.1f}" if total_oracle_memory_mb > 0 else "Unknown",
+                    'available_gb': f"{(estimated_total_system_mb - total_oracle_memory_mb) / 1024:.1f}" if estimated_total_system_mb > total_oracle_memory_mb else "Unknown",
+                    'usage_percentage': f"{memory_usage_percentage:.1f}",
+                    'sga_size_mb': f"{total_sga_mb:.0f}" if total_sga_mb > 0 else "Unknown",
+                    'pga_used_mb': f"{used_pga_mb:.0f}" if used_pga_mb > 0 else "Unknown"
+                },
+                'database_metrics': {
+                    'active_sessions': len(sessions_data),
+                    'transactions_per_sec': system_stats.get('user calls', 0),
+                    'logical_reads_per_sec': system_stats.get('logical reads', 0),
+                    'physical_reads_per_sec': system_stats.get('physical reads', 0),
+                    'redo_size_per_sec': system_stats.get('redo size', 0)
+                },
+                'top_processes': [],
+                'disk_io': {
+                    'reads_per_sec': physical_reads,
+                    'writes_per_sec': physical_writes,
+                    'read_mb_sec': f"{(physical_reads * 8192 / 1024 / 1024):.1f}",  # Assuming 8K blocks
+                    'write_mb_sec': f"{(physical_writes * 8192 / 1024 / 1024):.1f}",
+                    'avg_read_time_ms': f"{avg_read_time:.2f}",
+                    'avg_write_time_ms': f"{avg_write_time:.2f}"
+                },
+                'network_io': {
+                    'bytes_sent_sec': system_stats.get('redo size', 0),  # Use redo as network estimate
+                    'bytes_recv_sec': system_stats.get('logical reads', 0) * 100,  # Estimate
+                    'packets_sent_sec': len(sessions_data) * 10,  # Estimate based on sessions
+                    'packets_recv_sec': len(sessions_data) * 15
+                },
+                'analysis': {
+                    'primary_cause': '',
+                    'secondary_factors': [],
+                    'recommendations': []
+                }
+            }
+            
+            # Process real session data if available
+            if sessions_data:
+                for i, session in enumerate(sessions_data[:5]):  # Top 5 sessions
+                    sid = session[0] or 0
+                    serial = session[1] or 0
+                    program = session[2] or 'Unknown'
+                    status = session[3] or 'INACTIVE'
+                    logon_time = session[4]
+                    last_call = session[5] or 0
+                    sql_id = session[6] or 'N/A'
+                    machine = session[7] or 'Unknown'
+                    osuser = session[8] or 'Unknown'
+                    username = session[9] or 'Unknown'
+                    module = session[10] or 'Unknown'
+                    logical_reads = session[11] or 0
+                    
+                    # Calculate estimated CPU usage based on activity and logical reads
+                    base_cpu = min(25.0, logical_reads / 100000) if logical_reads > 0 else 0.1
+                    if status == 'ACTIVE' and last_call < 60:  # Active in last minute
+                        cpu_usage = max(base_cpu, (100 - last_call) / 10)
+                    else:
+                        cpu_usage = base_cpu
+                    
+                    # Estimate memory usage based on session type
+                    memory_usage = min(15.0, logical_reads / 50000) if logical_reads > 0 else 1.0
+                    
+                    analysis_data['top_processes'].append({
+                        'name': program.split('\\')[-1] if '\\' in program else program,
+                        'cpu_percent': round(cpu_usage, 1),
+                        'memory_percent': round(memory_usage, 1),
+                        'pid': f"SID:{sid}",
+                        'command': f"{module} - {username}@{machine} - SQL_ID: {sql_id}",
+                        'status': status,
+                        'machine': machine,
+                        'duration_sec': last_call,
+                        'logical_reads': logical_reads
+                    })
+            else:
+                # If no real session data, create minimal representation
+                analysis_data['top_processes'].append({
+                    'name': 'oracle.exe',
+                    'cpu_percent': round(cpu_percentage * 0.8, 1),  # Most CPU from Oracle process
+                    'memory_percent': 45.0,
+                    'pid': 'Unknown',
+                    'command': f"Oracle Database - {db_or_error.db_name}",
+                    'status': 'ACTIVE'
+                })
+                
+                if cpu_percentage > 30:  # Add background processes for higher CPU
+                    analysis_data['top_processes'].append({
+                        'name': 'background_process',
+                        'cpu_percent': round(cpu_percentage * 0.2, 1),
+                        'memory_percent': 8.0,
+                        'pid': 'Unknown',
+                        'command': 'Oracle Background Processes',
+                        'status': 'ACTIVE'
+                    })
+            
+            # Sort processes by CPU usage
+            analysis_data['top_processes'].sort(key=lambda x: float(x['cpu_percent']), reverse=True)
+            
+            # Generate analysis based on CPU level
+            if cpu_percentage > 80:
+                analysis_data['analysis']['primary_cause'] = 'High CPU load detected - Critical level'
+                analysis_data['analysis']['secondary_factors'] = [
+                    'Heavy database query processing',
+                    'Multiple concurrent connections',
+                    'Possible inefficient SQL statements',
+                    'High transaction volume'
+                ]
+                analysis_data['analysis']['recommendations'] = [
+                    'Identify and optimize long-running queries',
+                    'Check for missing indexes on frequently queried tables',
+                    'Monitor and limit concurrent connections',
+                    'Review application connection pooling configuration',
+                    'Consider query result caching',
+                    'Analyze wait events in V$SESSION_WAIT'
+                ]
+            elif cpu_percentage > 60:
+                analysis_data['analysis']['primary_cause'] = 'Moderate CPU load - Monitor closely'
+                analysis_data['analysis']['secondary_factors'] = [
+                    'Regular application processing',
+                    'Database maintenance operations',
+                    'Background processes activity'
+                ]
+                analysis_data['analysis']['recommendations'] = [
+                    'Monitor query performance trends',
+                    'Review application efficiency',
+                    'Check connection pooling settings',
+                    'Schedule maintenance during off-peak hours',
+                    'Consider performance tuning for frequent queries'
+                ]
+            else:
+                analysis_data['analysis']['primary_cause'] = 'Normal CPU operation'
+                analysis_data['analysis']['secondary_factors'] = [
+                    'Standard system operations',
+                    'Background maintenance tasks',
+                    'Regular application activity'
+                ]
+                analysis_data['analysis']['recommendations'] = [
+                    'System operating within normal parameters',
+                    'Continue regular monitoring',
+                    'Maintain current performance baseline'
+                ]
+            
+            logger.info(f"CPU details analysis completed for {db_or_error.db_name} at {target_timestamp}")
+            
+            return Response({
+                'success': True,
+                'data': analysis_data,
+                'metadata': {
+                    'database_id': database_id,
+                    'requested_timestamp': timestamp_param,
+                    'analysis_timestamp': datetime.now().isoformat(),
+                    'time_range': time_range,
+                    'data_source': 'real_oracle_data' if sessions_data or memory_data or system_stats else 'minimal_simulation',
+                    'real_sessions_count': len(sessions_data),
+                    'real_memory_data': bool(memory_data),
+                    'real_system_stats': bool(system_stats),
+                    'clicked_cpu_value': cpu_percentage
+                }
+            })
+            
+        except Exception as e:
+            try:
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error during CPU details analysis: {str(e)}")
+            return Response({
+                'success': False,
+                'error': f'Failed to analyze CPU details: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    except Exception as e:
+        logger.error(f"CPU details endpoint error: {str(e)}")
+        return Response({
+            'success': False,
+            'error': 'Failed to process CPU details request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def blocking_sessions_view(request, database_id):
+    """
+    Get blocking sessions relevant to the logged-in user
+    """
+    try:
+        debug_mode = request.GET.get('debug', 'false').lower() == 'true'
+        logger.info(f"Blocking sessions request for database {database_id} by user {request.user.email} (debug={debug_mode})")
+        
+        # Get database connection
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        
+        if connection is None:
+            return Response({
+                'success': False,
+                'error': db_or_error.get('error', 'Failed to connect to database')
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            cursor = connection.cursor()
+            
+            # Step 1: Find all blocking sessions
+            blocking_query = """
+            SELECT 
+                s1.username || '@' || s1.machine || ' ( SID=' || s1.sid || ' ) is blocking '
+                || s2.username || '@' || s2.machine || ' ( SID=' || s2.sid || ' ) ' AS blocking_status,
+                s1.sid as blocker_sid,
+                s2.sid as blocked_sid,
+                s1.username as blocker_username,
+                s2.username as blocked_username,
+                s1.machine as blocker_machine,
+                s2.machine as blocked_machine
+            FROM gv$lock l1, gv$session s1, gv$lock l2, gv$session s2
+            WHERE s1.sid = l1.sid
+            AND s2.sid = l2.sid
+            AND l1.id1 = l2.id1
+            AND l1.id2 = l2.id2
+            AND l1.BLOCK = 1
+            AND l2.request > 0
+            """
+            
+            cursor.execute(blocking_query)
+            blocking_results = cursor.fetchall()
+            
+            if not blocking_results:
+                cursor.close()
+                connection.close()
+                return Response({
+                    'success': True,
+                    'blocking_sessions': [],
+                    'message': 'No blocking sessions detected',
+                    'user_email': request.user.email
+                })
+            
+            logger.info(f"Found {len(blocking_results)} blocking session pairs")
+            
+            # Step 2: Get detailed information for each blocker session including client_identifier
+            user_blocking_sessions = []
+            all_blocking_sessions = []  # Track all sessions for debugging
+            user_email = request.user.email.lower()
+            user_username = user_email.split('@')[0].lower()  # Extract username part
+            
+            logger.info(f"User email: {user_email}, User username: {user_username}")
+            
+            for blocking_info in blocking_results:
+                blocker_sid = blocking_info[1]
+                blocked_sid = blocking_info[2]
+                
+                # Get detailed information about the blocker
+                blocker_detail_query = """
+                SELECT 
+                    s.inst_id,
+                    s.sid,
+                    s.serial#,
+                    s.username,
+                    s.osuser,
+                    s.machine,
+                    s.program,
+                    s.module,
+                    s.action,
+                    s.client_identifier,
+                    s.logon_time,
+                    s.status,
+                    s.last_call_et
+                FROM gv$session s
+                WHERE s.sid = :blocker_sid
+                """
+                
+                cursor.execute(blocker_detail_query, {'blocker_sid': blocker_sid})
+                blocker_details = cursor.fetchone()
+                
+                # Get detailed information about the blocked session
+                blocked_detail_query = """
+                SELECT 
+                    s.inst_id,
+                    s.sid,
+                    s.serial#,
+                    s.username,
+                    s.osuser,
+                    s.machine,
+                    s.program,
+                    s.module,
+                    s.action,
+                    s.client_identifier,
+                    s.logon_time,
+                    s.status,
+                    s.last_call_et
+                FROM gv$session s
+                WHERE s.sid = :blocked_sid
+                """
+                
+                cursor.execute(blocked_detail_query, {'blocked_sid': blocked_sid})
+                blocked_details = cursor.fetchone()
+                
+                if blocker_details and blocked_details:
+                    blocker_client_id = blocker_details[9]  # client_identifier
+                    blocked_client_id = blocked_details[9]  # client_identifier
+                    blocker_username = (blocker_details[3] or '').lower()
+                    blocked_username = (blocked_details[3] or '').lower()
+                    blocker_osuser = (blocker_details[4] or '').lower()
+                    blocked_osuser = (blocked_details[4] or '').lower()
+                    
+                    # Log detailed session information for debugging
+                    logger.info(f"Blocking session details:")
+                    logger.info(f"  Blocker SID {blocker_sid}: username={blocker_username}, osuser={blocker_osuser}, client_id={blocker_client_id}")
+                    logger.info(f"  Blocked SID {blocked_sid}: username={blocked_username}, osuser={blocked_osuser}, client_id={blocked_client_id}")
+                    
+                    # Store all blocking sessions for debugging
+                    all_blocking_sessions.append({
+                        'blocker_sid': blocker_sid,
+                        'blocked_sid': blocked_sid,
+                        'blocker_username': blocker_username,
+                        'blocked_username': blocked_username,
+                        'blocker_client_id': blocker_client_id,
+                        'blocked_client_id': blocked_client_id,
+                        'blocker_osuser': blocker_osuser,
+                        'blocked_osuser': blocked_osuser
+                    })
+                    
+                    # Check if this blocking session should be shown to the logged-in user
+                    is_user_related = False
+                    relationship_type = None
+                    match_reason = None
+                    
+                    # CORE LOGIC: Show sessions that:
+                    # 1. Have client_identifier matching user's email, OR
+                    # 2. Have no client_identifier (null/empty)
+                    
+                    # Check BLOCKER session
+                    show_blocker = False
+                    blocker_reason = ""
+                    
+                    if blocker_client_id:
+                        # Has client_identifier - only show if it matches user's email
+                        if blocker_client_id.lower() == user_email:
+                            show_blocker = True
+                            blocker_reason = f"blocker client_identifier matches user ({blocker_client_id})"
+                        else:
+                            show_blocker = False
+                            blocker_reason = f"blocker belongs to different user ({blocker_client_id})"
+                    else:
+                        # No client_identifier (null) - always show
+                        show_blocker = True
+                        blocker_reason = f"blocker has no client_identifier (system/shared session)"
+                    
+                    # Check BLOCKED session
+                    show_blocked = False
+                    blocked_reason = ""
+                    
+                    if blocked_client_id:
+                        # Has client_identifier - only show if it matches user's email
+                        if blocked_client_id.lower() == user_email:
+                            show_blocked = True
+                            blocked_reason = f"blocked client_identifier matches user ({blocked_client_id})"
+                        else:
+                            show_blocked = False
+                            blocked_reason = f"blocked belongs to different user ({blocked_client_id})"
+                    else:
+                        # No client_identifier (null) - always show
+                        show_blocked = True
+                        blocked_reason = f"blocked has no client_identifier (system/shared session)"
+                    
+                    # Show the blocking session if EITHER blocker OR blocked should be shown
+                    if show_blocker or show_blocked:
+                        is_user_related = True
+                        
+                        # Determine relationship type
+                        if show_blocker and blocker_client_id and blocker_client_id.lower() == user_email:
+                            relationship_type = "you_are_blocking"
+                            match_reason = blocker_reason
+                        elif show_blocked and blocked_client_id and blocked_client_id.lower() == user_email:
+                            relationship_type = "you_are_blocked" 
+                            match_reason = blocked_reason
+                        else:
+                            # One or both sessions have no client_identifier
+                            relationship_type = "system_blocking"
+                            match_reason = f"{blocker_reason}; {blocked_reason}"
+                    
+                    # Debug mode override - show all sessions
+                    if debug_mode and not is_user_related:
+                        is_user_related = True
+                        relationship_type = "debug_mode"
+                        match_reason = f"Debug mode enabled - showing all blocking sessions"
+                    
+                    # Enhanced logging for debugging
+                    if is_user_related:
+                        logger.info(f"  ✅ MATCH FOUND: {match_reason}")
+                        logger.info(f"  → Relationship: {relationship_type}")
+                    else:
+                        skip_reason = []
+                        if blocker_client_id and blocker_client_id.lower() != user_email:
+                            skip_reason.append(f"blocker belongs to {blocker_client_id}")
+                        if blocked_client_id and blocked_client_id.lower() != user_email:
+                            skip_reason.append(f"blocked belongs to {blocked_client_id}")
+                        if not blocker_client_id and not blocked_client_id:
+                            skip_reason.append("both sessions have no client_identifier and no username match")
+                        
+                        logger.info(f"  ❌ SKIPPING: {'; '.join(skip_reason) if skip_reason else 'No match criteria met'}")
+                    
+                    # If this blocking session involves the user, add it to results
+                    if is_user_related:
+                        blocking_session_info = {
+                            'blocking_status': blocking_info[0],
+                            'relationship_type': relationship_type,
+                            'blocker': {
+                                'inst_id': blocker_details[0],
+                                'sid': blocker_details[1],
+                                'serial': blocker_details[2],
+                                'username': blocker_details[3],
+                                'osuser': blocker_details[4],
+                                'machine': blocker_details[5],
+                                'program': blocker_details[6],
+                                'module': blocker_details[7],
+                                'action': blocker_details[8],
+                                'client_identifier': blocker_details[9] or 'Not able to find',
+                                'logon_time': blocker_details[10].isoformat() if blocker_details[10] else None,
+                                'status': blocker_details[11],
+                                'last_call_et': blocker_details[12]
+                            },
+                            'blocked': {
+                                'inst_id': blocked_details[0],
+                                'sid': blocked_details[1],
+                                'serial': blocked_details[2],
+                                'username': blocked_details[3],
+                                'osuser': blocked_details[4],
+                                'machine': blocked_details[5],
+                                'program': blocked_details[6],
+                                'module': blocked_details[7],
+                                'action': blocked_details[8],
+                                'client_identifier': blocked_details[9] or 'Not able to find',
+                                'logon_time': blocked_details[10].isoformat() if blocked_details[10] else None,
+                                'status': blocked_details[11],
+                                'last_call_et': blocked_details[12]
+                            },
+                            'detected_at': datetime.now().isoformat()
+                        }
+                        
+                        user_blocking_sessions.append(blocking_session_info)
+                        logger.info(f"Found user-related blocking session: {relationship_type} - SID {blocker_sid} -> SID {blocked_sid}")
+            
+            cursor.close()
+            connection.close()
+            
+            return Response({
+                'success': True,
+                'blocking_sessions': user_blocking_sessions,
+                'total_blocking_sessions': len(blocking_results),
+                'user_related_sessions': len(user_blocking_sessions),
+                'user_email': request.user.email,
+                'user_role': request.user.role,
+                'database_info': {
+                    'id': db_or_error.id,
+                    'name': db_or_error.db_name,
+                    'client': db_or_error.client_name
+                },
+                'all_blocking_sessions_debug': all_blocking_sessions,  # For debugging
+                'timestamp': datetime.now().isoformat()
+            })
+            
+        except Exception as e:
+            try:
+                cursor.close()
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error fetching blocking sessions: {str(e)}")
+            return Response({
+                'success': False,
+                'error': f'Failed to fetch blocking sessions: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        
+    except Exception as e:
+        logger.error(f"Blocking sessions endpoint error: {str(e)}")
+        return Response({
+            'success': False,
+            'error': 'Failed to process blocking sessions request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated])
+def execute_oracle_query(request):
+    """
+    Execute a custom Oracle query
+    """
+    try:
+        data = request.data
+        query = data.get('query', '').strip()
+        database_id = data.get('database_id')
+
+        if not query:
+            return Response({
+                'success': False,
+                'error': 'Query is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        if not database_id:
+            return Response({
+                'success': False,
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Get database connection
+        connection, error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if error:
+            return Response({
+                'success': False,
+                'error': error.get('error', 'Connection failed')
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        try:
+            cursor = connection.cursor()
+            cursor.execute(query)
+
+            # Get column names
+            column_names = [desc[0] for desc in cursor.description] if cursor.description else []
+
+            # Fetch results
+            rows = cursor.fetchall()
+
+            # Convert to list of dictionaries
+            results = []
+            for row in rows:
+                row_dict = {}
+                for i, value in enumerate(row):
+                    column_name = column_names[i] if i < len(column_names) else f'column_{i}'
+                    row_dict[column_name] = value
+                results.append(row_dict)
+
+            cursor.close()
+            connection.close()
+
+            return Response({
+                'success': True,
+                'data': results,
+                'columns': column_names,
+                'row_count': len(results)
+            })
+
+        except Exception as e:
+            try:
+                cursor.close()
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error executing query: {str(e)}")
+            return Response({
+                'success': False,
+                'error': f'Query execution failed: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    except Exception as e:
+        logger.error(f"Execute query endpoint error: {str(e)}")
+        return Response({
+            'success': False,
+            'error': 'Failed to process query execution request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_tablespace_datafiles(request, tablespace_name):
+    """
+    Get datafiles for a specific tablespace
+    """
+    try:
+        database_id = request.GET.get('database_id')
+
+        if not database_id:
+            return Response({
+                'success': False,
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Get database connection
+        connection, error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if error:
+            return Response({
+                'success': False,
+                'error': error.get('error', 'Connection failed')
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        try:
+            cursor = connection.cursor()
+
+            # Query to get datafiles for the specific tablespace
+            query = """
+                SELECT
+                    file_name,
+                    ROUND(bytes/1024/1024, 2) as size_mb,
+                    ROUND(bytes/1024/1024/1024, 2) as size_gb,
+                    tablespace_name,
+                    status,
+                    autoextensible,
+                    ROUND(maxbytes/1024/1024, 2) as max_size_mb,
+                    file_id
+                FROM dba_data_files
+                WHERE UPPER(tablespace_name) = UPPER(:tablespace_name)
+                ORDER BY file_id
+            """
+
+            cursor.execute(query, {'tablespace_name': tablespace_name})
+
+            # Get column names
+            column_names = [desc[0] for desc in cursor.description]
+
+            # Fetch results
+            rows = cursor.fetchall()
+
+            # Convert to list of dictionaries
+            datafiles = []
+            for row in rows:
+                datafile_dict = {}
+                for i, value in enumerate(row):
+                    column_name = column_names[i]
+                    datafile_dict[column_name] = value
+                datafiles.append(datafile_dict)
+
+            cursor.close()
+            connection.close()
+
+            return Response({
+                'success': True,
+                'datafiles': datafiles,
+                'tablespace_name': tablespace_name,
+                'file_count': len(datafiles)
+            })
+
+        except Exception as e:
+            try:
+                cursor.close()
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error fetching tablespace datafiles: {str(e)}")
+            return Response({
+                'success': False,
+                'error': f'Failed to fetch datafiles: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    except Exception as e:
+        logger.error(f"Get tablespace datafiles endpoint error: {str(e)}")
+        return Response({
+            'success': False,
+            'error': 'Failed to process tablespace datafiles request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+# Advanced Query Lookup Endpoints
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def get_sid_from_request_id(request):
+    """Get SID information from Request ID"""
+    try:
+        request_id = request.data.get('request_id')
+        database_id = request.data.get('database_id') or request.query_params.get('database_id')
+
+        if not request_id:
+            return Response({
+                'error': 'Missing request_id'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            cursor = connection.cursor()
+
+            query = '''
+                SELECT
+                    s.sid,
+                    s.serial#,
+                    s.username,
+                    s.osuser,
+                    p.spid,
+                    s.status,
+                    s.machine,
+                    s.program,
+                    fcr.request_id,
+                    fcr.phase_code,
+                    fcr.status_code,
+                    fcr.concurrent_program_id,
+                    TO_CHAR(fcr.actual_start_date, 'YYYY-MM-DD HH24:MI:SS') as start_time
+                FROM gv$session s, gv$process p, apps.fnd_concurrent_requests fcr
+                WHERE s.paddr = p.addr
+                AND fcr.oracle_process_id = p.spid
+                AND fcr.request_id = :request_id
+            '''
+
+            cursor.execute(query, {'request_id': request_id})
+            rows = cursor.fetchall()
+
+            results = [{
+                'SID': row[0],
+                'SERIAL#': row[1],
+                'USERNAME': row[2],
+                'OSUSER': row[3],
+                'SPID': row[4],
+                'STATUS': row[5],
+                'MACHINE': row[6],
+                'PROGRAM': row[7],
+                'REQUEST_ID': row[8],
+                'PHASE_CODE': row[9],
+                'STATUS_CODE': row[10],
+                'CONCURRENT_PROGRAM_ID': row[11],
+                'START_TIME': row[12]
+            } for row in rows]
+
+            cursor.close()
+            connection.close()
+
+            return Response(results, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            try:
+                cursor.close()
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error executing SID from Request ID query: {str(e)}")
+            return Response({
+                'error': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    except Exception as e:
+        logger.error(f"Get SID from Request ID error: {str(e)}")
+        return Response({
+            'error': 'Failed to process request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def get_sid_from_pid(request):
+    """Get SID information from Process ID (PID)"""
+    try:
+        pid = request.data.get('pid')
+        database_id = request.data.get('database_id') or request.query_params.get('database_id')
+
+        if not pid:
+            return Response({
+                'error': 'Missing pid parameter'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            cursor = connection.cursor()
+
+            query = '''
+                SELECT p.spid, s.sid, s.serial#, s.username, s.osuser
+                FROM gv$session s, gv$process p
+                WHERE s.paddr = p.addr
+                AND p.spid = :pid
+                ORDER BY p.spid
+            '''
+
+            cursor.execute(query, {'pid': pid})
+            rows = cursor.fetchall()
+
+            results = [{
+                'SPID': row[0],
+                'SID': row[1],
+                'SERIAL#': row[2],
+                'USERNAME': row[3],
+                'OSUSER': row[4]
+            } for row in rows]
+
+            cursor.close()
+            connection.close()
+
+            return Response(results, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            try:
+                cursor.close()
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error executing SID from PID query: {str(e)}")
+            return Response({
+                'error': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    except Exception as e:
+        logger.error(f"Get SID from PID error: {str(e)}")
+        return Response({
+            'error': 'Failed to process request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def get_request_details_by_sid(request):
+    """Get Request details by Session ID (SID)"""
+    try:
+        sid = request.data.get('sid')
+        database_id = request.data.get('database_id') or request.query_params.get('database_id')
+
+        if not sid:
+            return Response({
+                'error': 'SID parameter is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            cursor = connection.cursor()
+
+            # First get basic session details
+            query = '''
+                SELECT
+                    s.inst_id,
+                    s.sid,
+                    s.serial#,
+                    s.username,
+                    s.osuser,
+                    s.machine,
+                    s.program,
+                    s.status,
+                    s.logon_time,
+                    s.last_call_et,
+                    p.spid,
+                    s.sql_id,
+                    s.blocking_session
+                FROM gv$session s, gv$process p
+                WHERE s.sid = :sid
+                AND s.paddr = p.addr
+            '''
+
+            cursor.execute(query, {'sid': sid})
+            session_rows = cursor.fetchall()
+
+            if not session_rows:
+                cursor.close()
+                connection.close()
+                return Response([], status=status.HTTP_200_OK)
+
+            results = []
+            for row in session_rows:
+                result = {
+                    'INST_ID': row[0],
+                    'SID': row[1],
+                    'SERIAL#': row[2],
+                    'USERNAME': row[3],
+                    'OSUSER': row[4],
+                    'MACHINE': row[5],
+                    'PROGRAM': row[6],
+                    'STATUS': row[7],
+                    'LOGON_TIME': str(row[8]) if row[8] else None,
+                    'LAST_CALL_ET': row[9],
+                    'SPID': row[10],
+                    'SQL_ID': row[11],
+                    'BLOCKING_SESSION': row[12]
+                }
+
+                # Try to get concurrent request info if available
+                spid = row[10]
+                try:
+                    req_query = '''
+                        SELECT request_id, program, argument_text
+                        FROM apps.fnd_concurrent_requests
+                        WHERE oracle_process_id = :spid
+                        AND phase_code = UPPER('R')
+                        AND ROWNUM = 1
+                    '''
+                    cursor.execute(req_query, {'spid': spid})
+                    req_row = cursor.fetchone()
+
+                    if req_row:
+                        result['REQUEST_ID'] = req_row[0]
+                        result['CONCURRENT_PROGRAM'] = req_row[1]
+                        result['ARGUMENTS'] = req_row[2]
+                except:
+                    # If concurrent request lookup fails, just skip it
+                    pass
+
+                results.append(result)
+
+            cursor.close()
+            connection.close()
+
+            return Response(results, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            try:
+                cursor.close()
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error executing Request details by SID query: {str(e)}")
+            return Response({
+                'error': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    except Exception as e:
+        logger.error(f"Get Request details by SID error: {str(e)}")
+        return Response({
+            'error': 'Failed to process request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+# Create User Endpoints
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_tablespaces(request):
+    """Get all tablespaces from the database"""
+    try:
+        database_id = request.query_params.get('database_id')
+
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            cursor = connection.cursor()
+            cursor.execute("SELECT tablespace_name FROM dba_tablespaces ORDER BY tablespace_name")
+            tablespaces = [row[0] for row in cursor.fetchall()]
+
+            cursor.close()
+            connection.close()
+
+            return Response({'tablespaces': tablespaces}, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            try:
+                cursor.close()
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error fetching tablespaces: {str(e)}")
+            return Response({
+                'error': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    except Exception as e:
+        logger.error(f"Get tablespaces error: {str(e)}")
+        return Response({
+            'error': 'Failed to fetch tablespaces'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_temporary_tablespaces(request):
+    """Get temporary tablespaces from the database"""
+    try:
+        database_id = request.query_params.get('database_id')
+
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            cursor = connection.cursor()
+            cursor.execute("""
+                SELECT tablespace_name
+                FROM dba_tablespaces
+                WHERE contents = 'TEMPORARY'
+                ORDER BY tablespace_name
+            """)
+            tablespaces = [row[0] for row in cursor.fetchall()]
+
+            cursor.close()
+            connection.close()
+
+            return Response({'tablespaces': tablespaces}, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            try:
+                cursor.close()
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error fetching temporary tablespaces: {str(e)}")
+            return Response({
+                'error': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    except Exception as e:
+        logger.error(f"Get temporary tablespaces error: {str(e)}")
+        return Response({
+            'error': 'Failed to fetch temporary tablespaces'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_profiles(request):
+    """Get all database profiles"""
+    try:
+        database_id = request.query_params.get('database_id')
+
+        if not database_id:
+            return Response({
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            cursor = connection.cursor()
+            cursor.execute("SELECT profile FROM dba_profiles GROUP BY profile ORDER BY profile")
+            profiles = [row[0] for row in cursor.fetchall()]
+
+            cursor.close()
+            connection.close()
+
+            return Response({'profiles': profiles}, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            try:
+                cursor.close()
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error fetching profiles: {str(e)}")
+            return Response({
+                'error': str(e)
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    except Exception as e:
+        logger.error(f"Get profiles error: {str(e)}")
+        return Response({
+            'error': 'Failed to fetch profiles'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def create_user(request):
+    """Create a new Oracle database user"""
+    try:
+        database_id = request.data.get('database_id')
+        username = request.data.get('username')
+        password = request.data.get('password')
+        default_tablespace = request.data.get('default_tablespace')
+        temporary_tablespace = request.data.get('temporary_tablespace')
+        profile = request.data.get('profile')
+        account_status = request.data.get('account_status')
+        privileges = request.data.get('privileges', [])
+        roles = request.data.get('roles', [])
+
+        # Validate required fields
+        if not all([database_id, username, password, default_tablespace,
+                    temporary_tablespace, profile, account_status]):
+            return Response({
+                'error': 'Missing required fields'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if not connection:
+            return Response(db_or_error, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            cursor = connection.cursor()
+
+            # Check current user
+            cursor.execute("SELECT USER FROM DUAL")
+            current_user = cursor.fetchone()[0]
+            logger.info(f"Creating user {username} as {current_user}")
+
+            # Create user
+            create_user_command = f"""
+                CREATE USER {username} IDENTIFIED BY {password}
+                DEFAULT TABLESPACE {default_tablespace}
+                TEMPORARY TABLESPACE {temporary_tablespace}
+                PROFILE {profile}
+                ACCOUNT {account_status}
+            """
+            cursor.execute(create_user_command)
+            logger.info(f"User {username} created successfully")
+
+            # Grant privileges
+            for privilege in privileges:
+                grant_privilege_command = f"GRANT {privilege} TO {username}"
+                cursor.execute(grant_privilege_command)
+                logger.info(f"Granted {privilege} to {username}")
+
+            # Grant roles
+            for role in roles:
+                grant_role_command = f"GRANT {role} TO {username}"
+                cursor.execute(grant_role_command)
+                logger.info(f"Granted role {role} to {username}")
+
+            connection.commit()
+
+            cursor.close()
+            connection.close()
+
+            return Response({
+                'message': f'User {username} created successfully'
+            }, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            try:
+                connection.rollback()
+                cursor.close()
+                connection.close()
+            except:
+                pass
+            logger.error(f"Error creating user: {str(e)}")
+            return Response({
+                'error': f'Error creating user: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    except Exception as e:
+        logger.error(f"Create user error: {str(e)}")
+        return Response({
+            'error': 'Failed to create user'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+

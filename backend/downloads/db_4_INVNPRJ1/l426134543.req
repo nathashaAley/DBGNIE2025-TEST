@@ -1,0 +1,45 @@
++---------------------------------------------------------------------------+
+Application Object Library: Version : 12.2
+
+Copyright (c) 1998, 2013, Oracle and/or its affiliates. All rights reserved.
+
+FNDWFBG: Workflow Background Process
++---------------------------------------------------------------------------+
+
+Current system time is 24-SEP-2025 14:45:11
+
++---------------------------------------------------------------------------+
+
+[24-SEP-2025 14:45:11]: **Starts**
+[24-SEP-2025 14:45:11]: **Ends**
++---------------------------------------------------------------------------+
+Start of log messages from FND_FILE
++---------------------------------------------------------------------------+
++---------------------------------------------------------------------------+
+End of log messages from FND_FILE
++---------------------------------------------------------------------------+
+Successfully resubmitted concurrent program FNDWFBG with request ID 426134544 to start at 24-SEP-2025 14:50:00 (ROUTINE=AFPSRS)
+
+
++---------------------------------------------------------------------------+
+Executing request completion options...
+
+Output file size: 
+0
+
+
+Output is not being printed because:
+The print option has been disabled for this report.
+
++------------- 1) PRINT    -------------+
++---------------------------------------+
+
+
+Finished executing request completion options.
+Deleting empty output file.
+
++---------------------------------------------------------------------------+
+Concurrent request completed successfully
+Current system time is 24-SEP-2025 14:45:11
+
++---------------------------------------------------------------------------+
