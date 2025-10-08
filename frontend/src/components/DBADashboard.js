@@ -8,7 +8,7 @@ import ModuleFileExport from './ModuleFileExport';
 import {
   Database, Activity, Server, AlertTriangle, BarChart3, Settings,
   CheckCircle, LogOut, RotateCw, Search, User, Bell, ChevronDown,
-  Shield, TrendingUp, Menu, X, Home, FileText, Archive, Upload, Package, Eye, Download, Layers,
+  Shield, TrendingUp, Menu, X, Home, FileText, Archive, Upload, Package, Eye, Download, Layers, Bot,
   Play, FileCog, UserPlus, UserX, HardDrive
 } from 'lucide-react';
 
@@ -286,8 +286,8 @@ const UserDropdown = styled.div`
   `;
 
 const MainContent = styled.main`
-    padding: 32px;
-    max-width: 1400px;
+    padding: ${props => props.$isFullWidth ? '0' : '32px'};
+    max-width: ${props => props.$isFullWidth ? 'none' : '1400px'};
     margin: 0 auto;
   `;
 
@@ -6796,6 +6796,45 @@ Do you want to continue?`
       </ContentSection>
     );
 
+    const renderChatbotContent = () => (
+      <ContentSection>
+        <div
+          style={{
+            //padding: "50px",
+          //   display: "flex",
+          //   flexDirection: "column",
+          //   alignItems: "center",
+          //   gap: "24px",
+          //   maxWidth: "1400px",
+            margin: "0 auto",
+          }}
+        >
+          <div
+            style={{
+              width: "100%",
+              height: "80vh",
+              background: "white",
+              // borderRadius: "16px",
+              // boxShadow:
+              //   "0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.06)",
+              // border: "1px solid rgba(59, 130, 246, 0.08)",
+              // overflow: "hidden",
+              position: "relative",
+            }}
+          >
+            <iframe
+              src="http://127.0.0.1:8002/"              
+              style={{
+                width: "100%",
+                height: "100%",
+                border: "none",
+              }}
+            ></iframe>           
+          </div>
+        </div>
+      </ContentSection>
+    );    
+
     const renderContent = () => {
       switch (activeTab) {
         case 'home':
@@ -6806,6 +6845,8 @@ Do you want to continue?`
           return renderLogFileContent();
         case 'reports':
           return renderReportsContent();
+        case 'chatbot':
+          return renderChatbotContent();
         default:
           return renderHomeContent();
       }
@@ -6917,10 +6958,17 @@ Do you want to continue?`
               <Layers className="icon" />
               Application and Database
             </div>
+             <div
+              className={`nav-item ${activeTab === 'chatbot' ? 'active' : ''}`}
+              onClick={() => setActiveTab('chatbot')}
+            >
+              <Bot className="icon" />
+              Chatbot
+            </div>
           </Navigation>
         </NavigationSection>
 
-        <MainContent>
+        <MainContent $isFullWidth={activeTab === 'chatbot'}>
           {success && <AlertBanner type="success">{success}</AlertBanner>}
           {error && <AlertBanner type="error">{error}</AlertBanner>}
           
