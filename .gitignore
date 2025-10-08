@@ -20,6 +20,7 @@ __pycache__/
 *.log
 local_settings.py
 db.sqlite3-journal
+backend/db.sqlite3
 
 # Downloaded files (can be regenerated)
 backend/downloaded_ldts/
