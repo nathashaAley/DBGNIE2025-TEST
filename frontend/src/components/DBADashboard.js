@@ -9,7 +9,7 @@ import {
   Database, Activity, Server, AlertTriangle, BarChart3, Settings,
   CheckCircle, LogOut, RotateCw, Search, User, Bell, ChevronDown,
   Shield, TrendingUp, Menu, X, Home, FileText, Archive, Upload, Package, Eye, Download, Layers, Bot,
-  Play, FileCog, UserPlus, UserX, HardDrive
+  Play, FileCog, UserPlus, UserX, HardDrive, ClipboardCheck
 } from 'lucide-react';
 
 const DashboardContainer = styled.div`
@@ -6964,6 +6964,13 @@ Do you want to continue?`
             >
               <Bot className="icon" />
               Chatbot
+            </div>
+            <div
+              className={`nav-item ${activeTab === 'awr' ? 'active' : ''}`}
+              onClick={() => setActiveTab('awr')}
+            >
+              <ClipboardCheck className="icon" />
+              AWR
             </div>
           </Navigation>
         </NavigationSection>
