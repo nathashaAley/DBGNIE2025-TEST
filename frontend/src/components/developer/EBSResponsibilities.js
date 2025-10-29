@@ -19,23 +19,23 @@ const Header = styled.div`
   align-items: center;
   margin-bottom: 12px;
   flex-shrink: 0;
-  
+
   .left {
     display: flex;
     align-items: center;
     gap: 8px;
-    
+
     .icon {
-      width: 24px;
-      height: 24px;
+      width: 32px;
+      height: 32px;
       background: linear-gradient(135deg, #8b5cf6, #7c3aed);
-      border-radius: 6px;
+      border-radius: 8px;
       display: flex;
       align-items: center;
       justify-content: center;
       color: white;
     }
-    
+
     .title {
       h3 {
         color: #111827;
@@ -43,7 +43,7 @@ const Header = styled.div`
         font-weight: 600;
         margin: 0 0 2px 0;
       }
-      
+
       .subtitle {
         color: #6b7280;
         font-size: 11px;
@@ -51,7 +51,7 @@ const Header = styled.div`
       }
     }
   }
-  
+
   .right {
     display: flex;
     align-items: center;
@@ -84,27 +84,27 @@ const StatusBadge = styled.div`
 const RefreshButton = styled.button`
   background: #f8fafc;
   border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  padding: 4px;
+  border-radius: 7px;
+  padding: 5px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   transition: all 0.2s ease;
-  
+
   &:hover {
     background: #f1f5f9;
     border-color: #cbd5e1;
   }
-  
+
   &:disabled {
     opacity: 0.6;
     cursor: not-allowed;
   }
-  
+
   svg {
-    width: 14px;
-    height: 14px;
+    width: 20px;
+    height: 20px;
     color: #64748b;
     ${props => props.loading && 'animation: spin 1s linear infinite;'}
   }
@@ -332,22 +332,22 @@ const AddButton = styled.button`
   background: linear-gradient(135deg, #3b82f6, #2563eb);
   color: white;
   border: none;
-  border-radius: 6px;
-  padding: 4px;
+  border-radius: 7px;
+  padding: 5px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   transition: all 0.2s ease;
-  
+
   &:hover {
     background: linear-gradient(135deg, #2563eb, #1d4ed8);
     transform: translateY(-1px);
   }
-  
+
   svg {
-    width: 14px;
-    height: 14px;
+    width: 20px;
+    height: 20px;
   }
 `;
 
@@ -849,7 +849,7 @@ const EBSResponsibilities = ({ user, connectedDatabase, databases }) => {
       <Header>
         <div className="left">
           <div className="icon">
-            <Shield size={14} />
+            <Shield size={22} />
           </div>
           <div className="title">
             <h3>EBS Responsibilities</h3>
@@ -860,16 +860,16 @@ const EBSResponsibilities = ({ user, connectedDatabase, databases }) => {
         </div>
         
         <div className="right">
-          <RefreshButton 
+          <RefreshButton
             onClick={fetchResponsibilities}
             disabled={loading}
             loading={loading}
             title="Reload responsibilities"
           >
-            <RotateCw size={14} />
+            <RotateCw size={20} />
           </RefreshButton>
-          
-          <AddButton 
+
+          <AddButton
             onClick={() => {
               // Show modal immediately for instant user feedback
               setShowAllRespModal(true);
@@ -878,7 +878,7 @@ const EBSResponsibilities = ({ user, connectedDatabase, databases }) => {
             }}
             title="Browse All Responsibilities"
           >
-            <Plus />
+            <Plus size={20} />
           </AddButton>
         </div>
       </Header>

@@ -21,48 +21,50 @@ const DashboardContainer = styled.div`
 `;
 
 const Header = styled.header`
-  background: #ffffff;
-  border-bottom: 1px solid #f1f5f9;
-  padding: 20px 32px;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid #e5e7eb;
+  padding: 16px 40px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   position: sticky;
   top: 0;
   z-index: 1000;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  transition: all 0.2s ease;
 `;
 
 const Logo = styled.div`
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
 
   .icon {
-    width: 40px;
-    height: 40px;
-    background: linear-gradient(135deg, #3b82f6, #1d4ed8);
-    border-radius: 12px;
+    width: 36px;
+    height: 36px;
+    background: linear-gradient(135deg, #6366f1, #4f46e5);
+    border-radius: 10px;
     display: flex;
     align-items: center;
     justify-content: center;
     color: white;
-    box-shadow: 0 4px 12px rgba(59, 130, 246, 0.25);
+    box-shadow: 0 2px 8px rgba(99, 102, 241, 0.2);
   }
 
   .brand {
     .name {
-      color: #0f172a;
-      font-size: 24px;
-      font-weight: 800;
+      color: #111827;
+      font-size: 20px;
+      font-weight: 700;
       margin: 0;
-      line-height: 1;
-      letter-spacing: -0.025em;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
     }
 
     .tagline {
-      color: #64748b;
-      font-size: 14px;
+      color: #6b7280;
+      font-size: 12px;
       margin: 2px 0 0 0;
       font-weight: 500;
     }
@@ -71,40 +73,46 @@ const Logo = styled.div`
 
 const NavigationSection = styled.div`
   background: #ffffff;
-  border-bottom: 1px solid #f1f5f9;
-  padding: 0 32px;
+  border-bottom: 1px solid #e5e7eb;
+  padding: 0 40px;
 `;
 
 const Navigation = styled.nav`
   display: flex;
   align-items: center;
-  gap: 0;
+  gap: 4px;
   max-width: 1400px;
   margin: 0 auto;
 
   .nav-item {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 18px 24px;
-    color: #64748b;
+    gap: 8px;
+    padding: 16px 20px;
+    color: #6b7280;
     text-decoration: none;
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 600;
     cursor: pointer;
     transition: all 0.2s ease;
-    border-bottom: 3px solid transparent;
+    border-bottom: 2px solid transparent;
     position: relative;
 
     &:hover {
-      color: #334155;
-      background: #f8fafc;
+      color: #111827;
+      background: #f9fafb;
     }
 
     &.active {
-      color: #3b82f6;
-      border-bottom-color: #3b82f6;
-      background: linear-gradient(135deg, #eff6ff, #f0f9ff);
+      color: #6366f1;
+      border-bottom-color: #6366f1;
+      background: linear-gradient(180deg, transparent, #eef2ff);
+    }
+
+    .icon {
+      width: 18px;
+      height: 18px;
+      transition: color 0.2s ease;
     }
   }
 `;
@@ -115,63 +123,110 @@ const HeaderRight = styled.div`
   gap: 20px;
 `;
 
-const UserInfo = styled.div`
+const UserMenuContainer = styled.div`
+  position: relative;
+`;
+
+const UserMenuButton = styled.button`
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 16px;
-  background: #f8fafc;
+  gap: 10px;
+  padding: 6px 12px;
+  background: white;
+  border: 1.5px solid #e5e7eb;
   border-radius: 12px;
-  border: 1px solid #e2e8f0;
+  cursor: pointer;
+  transition: all 0.2s ease;
+
+  &:hover {
+    border-color: #6366f1;
+    background: #f9fafb;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.06);
+  }
 
   .avatar {
-    width: 32px;
-    height: 32px;
-    background: linear-gradient(135deg, #3b82f6, #1d4ed8);
-    border-radius: 8px;
+    width: 36px;
+    height: 36px;
+    background: linear-gradient(135deg, #6366f1, #4f46e5);
+    border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
     color: white;
     font-weight: 600;
     font-size: 14px;
+    box-shadow: 0 2px 6px rgba(99, 102, 241, 0.2);
   }
 
-  .details {
+  .user-info {
+    text-align: left;
+
     .name {
-      color: #0f172a;
+      color: #111827;
       font-size: 14px;
       font-weight: 600;
       margin: 0;
-      line-height: 1.2;
     }
 
     .role {
-      color: #64748b;
+      color: #6b7280;
       font-size: 12px;
       margin: 0;
-      text-transform: capitalize;
     }
+  }
+
+  .chevron {
+    color: #9ca3af;
+    transition: transform 0.2s ease;
+    transform: ${props => props.isOpen ? 'rotate(180deg)' : 'rotate(0deg)'};
   }
 `;
 
-const LogoutButton = styled.button`
-  background: #f3f4f6;
-  color: #374151;
-  border: 1px solid #d1d5db;
-  padding: 10px 16px;
-  border-radius: 8px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 500;
-  transition: all 0.2s;
+const UserDropdown = styled.div`
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 10px;
+  background: white;
+  border: 1.5px solid #e5e7eb;
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+  z-index: 1000;
+  min-width: 220px;
 
-  &:hover {
-    background: #e5e7eb;
-    border-color: #9ca3af;
+  .dropdown-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 18px;
+    color: #111827;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    border: none;
+    background: none;
+    width: 100%;
+    text-align: left;
+
+    &:hover {
+      background: #f3f4f6;
+    }
+
+    &.logout {
+      color: #ef4444;
+
+      &:hover {
+        background: #fef2f2;
+      }
+    }
+
+    .icon {
+      width: 18px;
+      height: 18px;
+    }
   }
 `;
 
@@ -768,6 +823,7 @@ const UserDashboard = ({ user }) => {
   const [ldtInputs, setLdtInputs] = useState({});
   const [ldtLoading, setLdtLoading] = useState(false);
   const [ldtProgress, setLdtProgress] = useState('');
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   const handleLogout = useCallback(async () => {
     try {
@@ -1528,20 +1584,30 @@ const UserDashboard = ({ user }) => {
         </Logo>
 
         <HeaderRight>
-          <UserInfo>
-            <div className="avatar">
-              {user?.first_name?.[0]?.toUpperCase() || 'U'}
-            </div>
-            <div className="details">
-              <div className="name">{user?.first_name} {user?.last_name}</div>
-              <div className="role">Developer</div>
-            </div>
-          </UserInfo>
+          <UserMenuContainer className="user-menu-container">
+            <UserMenuButton
+              onClick={() => setUserMenuOpen(!userMenuOpen)}
+              isOpen={userMenuOpen}
+            >
+              <div className="avatar">
+                {user?.first_name?.[0]?.toUpperCase() || 'U'}
+              </div>
+              <div className="user-info">
+                <div className="name">{user?.first_name} {user?.last_name}</div>
+                <div className="role">Developer</div>
+              </div>
+              <ChevronDown size={16} className="chevron" />
+            </UserMenuButton>
 
-          <LogoutButton onClick={handleLogout}>
-            <LogOut size={16} />
-            Logout
-          </LogoutButton>
+            {userMenuOpen && (
+              <UserDropdown>
+                <button className="dropdown-item logout" onClick={handleLogout}>
+                  <LogOut className="icon" />
+                  Logout
+                </button>
+              </UserDropdown>
+            )}
+          </UserMenuContainer>
         </HeaderRight>
       </Header>
 
@@ -3438,7 +3504,9 @@ const UserDashboard = ({ user }) => {
                     LDT Files
                   </h2>
                   <p style={{ margin: '2px 0 0 0', color: '#6b7280', fontSize: '13px', fontWeight: '500' }}>
-                    Oracle EBS Data Transfer Files
+                    {getActiveDatabase() &&
+                      `From: ${getActiveDatabase()?.db_name || 'Connected Database'}`
+                    }
                   </p>
                 </div>
               </div>
@@ -3738,6 +3806,7 @@ const UserDashboard = ({ user }) => {
         <PackageCard
           onClose={() => setShowPackageModal(false)}
           databaseId={getActiveDatabase()?.id}
+          databaseName={getActiveDatabase()?.db_name}
         />
       )}
 
@@ -3770,6 +3839,7 @@ const UserDashboard = ({ user }) => {
             <ViewsCard
               onClose={() => setShowViewsModal(false)}
               databaseId={getActiveDatabase()?.id}
+              databaseName={getActiveDatabase()?.db_name}
             />
           </div>
         </div>
@@ -3780,6 +3850,7 @@ const UserDashboard = ({ user }) => {
         <ModuleFileExport
           onClose={() => setShowModuleExportModal(false)}
           databaseId={getActiveDatabase()?.id}
+          databaseName={getActiveDatabase()?.db_name}
         />
       )}
 

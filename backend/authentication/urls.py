@@ -49,7 +49,8 @@ urlpatterns = [
     # Datafile and Query execution endpoints
     path('monitoring/execute-query/', monitoring_views.execute_oracle_query, name='execute_oracle_query'),
     path('monitoring/tablespace-datafiles/<str:tablespace_name>/', monitoring_views.get_tablespace_datafiles, name='get_tablespace_datafiles'),
-    
+    path('monitoring/tablespace-fragmentation/<str:tablespace_name>/', monitoring_views.get_tablespace_fragmentation, name='get_tablespace_fragmentation'),
+
     # CPU Monitoring endpoints
     path('monitoring/cpu/<int:database_id>/', monitoring_views.cpu_utilization_view, name='cpu_utilization'),
     path('monitoring/cpu-details/<int:database_id>/', monitoring_views.cpu_details_view, name='cpu_details'),
@@ -103,7 +104,16 @@ urlpatterns = [
     path('modules/fetch-file/', package_views.fetch_module_file, name='fetch_module_file'),
     path('modules/export/', package_views.export_module_file, name='export_module_file'),
 
+    # Inactive Sessions endpoints
+    path('sessions/inactive/', package_views.fetch_inactive_sessions, name='fetch_inactive_sessions'),
+
     # Concurrent Programs endpoints
     path('concurrent-programs/', views.get_concurrent_programs, name='get_concurrent_programs'),
     path('concurrent-programs/kill/', views.kill_concurrent_program, name='kill_concurrent_program'),
+
+    # Registration Request endpoints (Signup Approval Workflow)
+    path('registration-request/', views.registration_request_view, name='registration_request'),
+    path('registration-requests/', views.get_registration_requests_view, name='get_registration_requests'),
+    path('approve-request/<int:request_id>/', views.approve_registration_request_view, name='approve_registration_request'),
+    path('reject-request/<int:request_id>/', views.reject_registration_request_view, name='reject_registration_request'),
 ]

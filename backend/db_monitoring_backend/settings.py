@@ -4,8 +4,12 @@ Django settings for db_monitoring_backend project.
 
 from pathlib import Path
 import os
+import logging
 from datetime import timedelta
 from decouple import config
+
+# Configure logger
+logger = logging.getLogger(__name__)
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -114,8 +118,8 @@ REST_FRAMEWORK = {
         'rest_framework.throttling.UserRateThrottle'
     ],
     'DEFAULT_THROTTLE_RATES': {
-        'anon': '10/min',
-        'user': '60/min'
+        'anon': '100/min',  # Increased from 10 to 100 for development
+        'user': '200/min'  # Increased from 60 to 200 for development
     }
 }
 
@@ -174,16 +178,27 @@ LOGIN_REDIRECT_URL = '/dashboard/'
 LOGOUT_REDIRECT_URL = '/login/'
 
 # Email settings
-# For real email sending via Gmail SMTP
-EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
-EMAIL_HOST = 'smtp.gmail.com'
-EMAIL_PORT = 587
-EMAIL_USE_TLS = True
-EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
-EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
-DEFAULT_FROM_EMAIL = config('EMAIL_HOST_USER', default='noreply@dbmonitoring.com')
+# Choose email backend based on environment
+USE_CONSOLE_EMAIL = config('USE_CONSOLE_EMAIL', default=True, cast=bool)
 
-# Email timeout settings
+if USE_CONSOLE_EMAIL:
+    # Development: Print emails to console (no real email setup needed)
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+    DEFAULT_FROM_EMAIL = 'noreply@dbmonitoring.com'
+    logger.info("📧 Email Backend: CONSOLE (emails will print to console)")
+else:
+    # Production: Send real emails via Gmail SMTP
+    EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+    EMAIL_HOST = 'smtp.gmail.com'
+    EMAIL_PORT = 587
+    EMAIL_USE_TLS = True
+    EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
+    EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
+    DEFAULT_FROM_EMAIL = config('EMAIL_HOST_USER', default='noreply@dbmonitoring.com')
+    EMAIL_TIMEOUT = 60
+    logger.info("📧 Email Backend: SMTP (sending real emails)")
+
+# Legacy settings (keep for backwards compatibility)
 EMAIL_TIMEOUT = 60
 
 # Frontend URL for password reset links

@@ -1143,3 +1143,168 @@ def export_module_file(request):
             'status': 'error',
             'message': f'An unexpected error occurred: {str(e)}'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated])
+def fetch_inactive_sessions(request):
+    """Fetch inactive database sessions with optional filtering by schema and status."""
+    try:
+        data = request.data
+        schema_filter = data.get('schema', '').strip().upper() if data.get('schema') else None
+        status_filter = data.get('status', '').strip().upper() if data.get('status') else None
+
+        user = request.user
+        database_id = data.get('database_id')
+
+        # If no database_id provided, try to get user's accessible databases
+        if not database_id:
+            user_db_access = UserDatabaseAccess.objects.filter(user=user).first()
+            if not user_db_access:
+                return Response({
+                    'status': 'error',
+                    'message': 'No database access found. Please connect to a database first!'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            database_id = user_db_access.database.id
+
+        try:
+            database = Database.objects.get(id=database_id)
+
+            # Check if user has access to this database based on their client
+            if user.role in ['dba', 'user']:
+                if not user.department or database.client_name.upper() != user.department.upper():
+                    return Response({
+                        'status': 'error',
+                        'message': 'Access denied. Database does not belong to your client.'
+                    }, status=status.HTTP_403_FORBIDDEN)
+
+            # Build connection string
+            host = database.db_hostname or database.application_hostname or 'localhost'
+            port = database.port or 1521
+            service_name = database.service_name or database.db_name
+
+            dsn = cx_Oracle.makedsn(host, port, service_name=service_name)
+            connection = cx_Oracle.connect(
+                user=database.system_username,
+                password=database.system_password,
+                dsn=dsn,
+                threaded=True
+            )
+            cursor = connection.cursor()
+
+            # Build query based on filters
+            base_query = """
+                SELECT
+                    s.SID,
+                    s.SERIAL#,
+                    s.USERNAME,
+                    s.SCHEMANAME,
+                    s.STATUS,
+                    s.MACHINE,
+                    s.PROGRAM,
+                    TO_CHAR(s.LOGON_TIME, 'YYYY-MM-DD HH24:MI:SS') as LOGON_TIME,
+                    s.LAST_CALL_ET
+                FROM v$session s
+                WHERE s.TYPE = 'USER'
+                AND s.USERNAME IS NOT NULL
+            """
+
+            # Add status filter if provided, otherwise show all sessions
+            if status_filter:
+                base_query += f" AND s.STATUS = '{status_filter}'"
+
+            # Add schema filter if provided
+            if schema_filter:
+                base_query += f" AND s.SCHEMANAME = '{schema_filter}'"
+
+            base_query += " ORDER BY s.SCHEMANAME, s.SID"
+
+            logger.info(f"Executing inactive sessions query: {base_query}")
+            cursor.execute(base_query)
+            sessions_result = cursor.fetchall()
+
+            # Get all unique schemas for filtering options (based on current status filter)
+            schemas_query = """
+                SELECT DISTINCT s.SCHEMANAME
+                FROM v$session s
+                WHERE s.TYPE = 'USER'
+                AND s.USERNAME IS NOT NULL
+                AND s.SCHEMANAME IS NOT NULL
+            """
+            if status_filter:
+                schemas_query += f" AND s.STATUS = '{status_filter}'"
+            schemas_query += " ORDER BY s.SCHEMANAME"
+
+            cursor.execute(schemas_query)
+            schemas_result = cursor.fetchall()
+            available_schemas = [row[0] for row in schemas_result if row[0]]
+
+            # Get total session count based on status filter
+            count_query = """
+                SELECT COUNT(*)
+                FROM v$session s
+                WHERE s.TYPE = 'USER'
+                AND s.USERNAME IS NOT NULL
+            """
+            if status_filter:
+                count_query += f" AND s.STATUS = '{status_filter}'"
+
+            cursor.execute(count_query)
+            total_sessions = cursor.fetchone()[0]
+
+            cursor.close()
+            connection.close()
+
+            # Format sessions data
+            sessions = []
+            for session_row in sessions_result:
+                sid, serial, username, schemaname, session_status, machine, program, logon_time, last_call_et = session_row
+                sessions.append({
+                    'sid': sid,
+                    'serial': serial,
+                    'username': username,
+                    'schemaname': schemaname,
+                    'status': session_status,
+                    'machine': machine,
+                    'program': program,
+                    'logon_time': logon_time,
+                    'last_call_et': last_call_et
+                })
+
+            # Calculate unique schemas count
+            unique_schemas = len(set([s['schemaname'] for s in sessions if s['schemaname']]))
+
+            # Build success message
+            if status_filter:
+                success_message = f'Found {len(sessions)} {status_filter.lower()} sessions'
+            else:
+                success_message = f'Found {len(sessions)} sessions'
+
+            if schema_filter:
+                success_message += f' for schema {schema_filter}'
+
+            logger.info(f"User {user.username} fetched {len(sessions)} sessions from {database.db_name}")
+
+            return Response({
+                'status': 'success',
+                'message': success_message,
+                'sessions': sessions,
+                'total_inactive': total_sessions,
+                'unique_schemas': unique_schemas,
+                'available_schemas': available_schemas,
+                'instance': database.db_name
+            })
+
+        except Exception as db_error:
+            logger.error(f"Database error while fetching inactive sessions: {str(db_error)}")
+            return Response({
+                'status': 'error',
+                'message': f'Database error: {str(db_error)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    except Exception as e:
+        logger.error(f"Error in fetch_inactive_sessions: {str(e)}")
+        return Response({
+            'status': 'error',
+            'message': f'An unexpected error occurred: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

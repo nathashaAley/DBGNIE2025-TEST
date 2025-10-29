@@ -277,6 +277,56 @@ class Request(models.Model):
         return f"{self.title} - {self.user.email}"
 
 
+class RegistrationRequest(models.Model):
+    """
+    Track user signup/registration requests pending superadmin approval
+    """
+    email = models.EmailField()
+    username = models.CharField(max_length=150, blank=True)
+    first_name = models.CharField(max_length=30)
+    last_name = models.CharField(max_length=30)
+    phone = models.CharField(max_length=20, blank=True)
+    department = models.CharField(max_length=100, blank=True, verbose_name="Client")
+    requested_role = models.CharField(
+        max_length=20,
+        choices=[
+            ('admin', 'SuperAdmin'),
+            ('dba', 'Database Administrator'),
+            ('user', 'Regular User'),
+        ],
+        default='user'
+    )
+    password_hash = models.CharField(max_length=255)
+    status = models.CharField(
+        max_length=20,
+        choices=[
+            ('pending', 'Pending'),
+            ('approved', 'Approved'),
+            ('rejected', 'Rejected'),
+        ],
+        default='pending'
+    )
+    requested_at = models.DateTimeField(auto_now_add=True)
+    processed_at = models.DateTimeField(blank=True, null=True)
+    processed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='processed_registration_requests'
+    )
+    rejection_reason = models.TextField(blank=True)
+
+    class Meta:
+        db_table = 'registration_requests'
+        verbose_name = 'Registration Request'
+        verbose_name_plural = 'Registration Requests'
+        ordering = ['-requested_at']
+
+    def __str__(self):
+        return f"{self.email} - {self.status}"
+
+
 class DBAUpdate(models.Model):
     """
     Store DBA updates/notifications for developers

@@ -269,7 +269,7 @@ const LoginForm = ({ onLoginSuccess }) => {
       let result;
       
       if (isSignup) {
-        // Handle signup
+        // Handle signup - create pending registration request
         const signupData = {
           username: data.username,
           email: data.email,
@@ -281,28 +281,46 @@ const LoginForm = ({ onLoginSuccess }) => {
           department: data.department || '',
           phone: data.phone || '',
         };
-        
-        result = await AuthService.register(signupData);
+
+        result = await AuthService.requestRegistration(signupData);
+
+        if (result.success) {
+          toast.success(result.message);
+          // Reset form and switch to login tab
+          reset();
+          setIsSignup(false);
+        } else {
+          toast.error(result.message);
+
+          // Handle specific field errors
+          if (result.errors) {
+            Object.keys(result.errors).forEach(field => {
+              if (result.errors[field]) {
+                setError(field, { message: result.errors[field][0] });
+              }
+            });
+          }
+        }
       } else {
         // Handle login
         result = await AuthService.login(data.email, data.password);
-      }
-      
-      if (result.success) {
-        toast.success(result.message || `${isSignup ? 'Registration' : 'Login'} successful!`);
-        if (onLoginSuccess) {
-          onLoginSuccess(result.user);
-        }
-      } else {
-        toast.error(result.message);
-        
-        // Handle specific field errors
-        if (result.errors) {
-          Object.keys(result.errors).forEach(field => {
-            if (result.errors[field]) {
-              setError(field, { message: result.errors[field][0] });
-            }
-          });
+
+        if (result.success) {
+          toast.success(result.message || 'Login successful!');
+          if (onLoginSuccess) {
+            onLoginSuccess(result.user);
+          }
+        } else {
+          toast.error(result.message);
+
+          // Handle specific field errors
+          if (result.errors) {
+            Object.keys(result.errors).forEach(field => {
+              if (result.errors[field]) {
+                setError(field, { message: result.errors[field][0] });
+              }
+            });
+          }
         }
       }
     } catch (error) {
@@ -540,7 +558,6 @@ const LoginForm = ({ onLoginSuccess }) => {
                       <option value="">Select your role</option>
                       <option value="user">User</option>
                       <option value="dba">Database Administrator</option>
-                      <option value="admin">SuperAdmin</option>
                     </Select>
                     <InputIcon>
                       <User size={18} />

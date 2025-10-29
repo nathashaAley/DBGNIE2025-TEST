@@ -530,6 +530,9 @@ const SuperAdminDashboard = ({ user }) => {
   const [userToDelete, setUserToDelete] = useState(null);
   const [isUserEditing, setIsUserEditing] = useState(false);
   const [isUserDeleting, setIsUserDeleting] = useState(false);
+  const [showPendingRequestsModal, setShowPendingRequestsModal] = useState(false);
+  const [pendingRequests, setPendingRequests] = useState([]);
+  const [isLoadingRequests, setIsLoadingRequests] = useState(false);
 
   useEffect(() => {
     fetchStats();
@@ -577,24 +580,42 @@ const SuperAdminDashboard = ({ user }) => {
     try {
       // Use the API service instead of raw fetch (this will use the interceptor)
       const api = (await import('../services/api.js')).default;
+      console.log('📡 Fetching SuperAdmin stats...');
+
       const response = await api.get('/api/auth/superadmin/stats/');
-      
+
       // Axios automatically parses JSON and throws on bad status
       const data = response.data;
+      console.log('✅ SuperAdmin Stats received:', data);
+      console.log('📊 Total Databases:', data.total_databases);
+      console.log('👥 DBA Users:', data.dba_users);
+      console.log('💻 Dev Users:', data.dev_users);
+      console.log('⏳ Pending Requests:', data.pending_requests);
+
       setStats({
-        totalDatabases: data.total_databases,
-        dbaUsers: data.dba_users,
-        devUsers: data.dev_users,
-        pendingRequests: data.pending_requests
+        totalDatabases: data.total_databases || 0,
+        dbaUsers: data.dba_users || 0,
+        devUsers: data.dev_users || 0,
+        pendingRequests: data.pending_requests || 0
       });
+
+      console.log('✔️ Stats state updated successfully');
     } catch (error) {
-      console.error('Error fetching stats:', error);
-      // Fallback to mock data
+      console.error('❌ Error fetching stats:', error);
+      console.error('Error response:', error.response);
+      console.error('Error status:', error.response?.status);
+      console.error('Error data:', error.response?.data);
+      console.error('Error message:', error.message);
+
+      // Show alert to user about the error
+      alert(`Failed to load statistics: ${error.response?.data?.error || error.message}. Using default values.`);
+
+      // Keep stats at 0 if API fails - don't use dummy data
       setStats({
-        totalDatabases: 25,
-        dbaUsers: 8,
-        devUsers: 15,
-        pendingRequests: 12
+        totalDatabases: 0,
+        dbaUsers: 0,
+        devUsers: 0,
+        pendingRequests: 0
       });
     }
   };
@@ -656,6 +677,24 @@ const SuperAdminDashboard = ({ user }) => {
     }
   };
 
+  const fetchPendingRequests = async () => {
+    setIsLoadingRequests(true);
+    try {
+      const response = await api.get('/api/auth/registration-requests/');
+      // Handle both array and object responses
+      const requests = Array.isArray(response.data)
+        ? response.data
+        : (response.data.requests || response.data.registration_requests || []);
+      setPendingRequests(requests);
+    } catch (error) {
+      console.error('Error fetching pending requests:', error);
+      alert('Failed to fetch pending requests');
+      setPendingRequests([]);
+    } finally {
+      setIsLoadingRequests(false);
+    }
+  };
+
   const handleCardClick = async (cardType) => {
     switch (cardType) {
       case 'databases':
@@ -669,6 +708,10 @@ const SuperAdminDashboard = ({ user }) => {
       case 'dev-users':
         setCurrentView('dev-users');
         await fetchAllUsers('user');
+        break;
+      case 'pending-requests':
+        await fetchPendingRequests();
+        setShowPendingRequestsModal(true);
         break;
       default:
         setCurrentView('dashboard');
@@ -1134,7 +1177,11 @@ const SuperAdminDashboard = ({ user }) => {
           </div>
         </StatCard>
         
-        <StatCard color="#f59e0b">
+        <StatCard
+          color="#f59e0b"
+          clickable={true}
+          onClick={() => handleCardClick('pending-requests')}
+        >
           <div className="icon">
             <AlertTriangle size={24} />
           </div>
@@ -2092,14 +2139,14 @@ const SuperAdminDashboard = ({ user }) => {
                 <X size={20} />
               </CloseButton>
             </ModalHeader>
-            
+
             <div style={{ color: '#374151', lineHeight: '1.5' }}>
               <p>Are you sure you want to delete this user?</p>
               {userToDelete && (
-                <div style={{ 
-                  background: '#f9fafb', 
-                  padding: '12px', 
-                  borderRadius: '6px', 
+                <div style={{
+                  background: '#f9fafb',
+                  padding: '12px',
+                  borderRadius: '6px',
                   margin: '12px 0',
                   border: '1px solid #e5e7eb'
                 }}>
@@ -2112,19 +2159,393 @@ const SuperAdminDashboard = ({ user }) => {
                 <strong>Warning:</strong> This action will permanently remove the user account and all associated access records. This cannot be undone.
               </p>
             </div>
-            
+
             <ModalActions>
               <CancelButton onClick={handleUserDeleteCancel}>
                 Cancel
               </CancelButton>
-              <ConfirmButton 
-                onClick={handleUserDeleteConfirm} 
+              <ConfirmButton
+                onClick={handleUserDeleteConfirm}
                 disabled={isUserDeleting}
               >
                 <Trash2 size={16} />
                 {isUserDeleting ? 'Deleting...' : 'Delete User'}
               </ConfirmButton>
             </ModalActions>
+          </ModalContent>
+        </Modal>
+      )}
+
+      {/* Pending Requests Modal */}
+      {showPendingRequestsModal && (
+        <Modal>
+          <ModalContent style={{
+            maxWidth: '950px',
+            maxHeight: '90vh',
+            background: 'linear-gradient(to bottom, #fafafa 0%, #f5f5f5 100%)',
+            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)'
+          }}>
+            <ModalHeader style={{
+              borderBottom: '1px solid #e5e5e5',
+              background: 'linear-gradient(to right, #ffffff, #fafafa)',
+              padding: '24px'
+            }}>
+              <div>
+                <h3 style={{
+                  fontSize: '20px',
+                  fontWeight: '600',
+                  color: '#0a0a0a',
+                  letterSpacing: '-0.5px',
+                  margin: '0 0 4px 0'
+                }}>
+                  Pending Registration Requests
+                </h3>
+                <p style={{
+                  fontSize: '13px',
+                  color: '#737373',
+                  margin: 0,
+                  fontWeight: '400'
+                }}>
+                  Review and approve or reject user registration requests
+                </p>
+              </div>
+              <CloseButton onClick={() => setShowPendingRequestsModal(false)}>
+                <X size={20} />
+              </CloseButton>
+            </ModalHeader>
+
+            {isLoadingRequests ? (
+              <LoadingSpinner style={{ padding: '60px', color: '#737373', fontSize: '14px' }}>
+                Loading pending requests...
+              </LoadingSpinner>
+            ) : pendingRequests.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '60px 24px', color: '#737373' }}>
+                <div style={{
+                  width: '80px',
+                  height: '80px',
+                  margin: '0 auto 20px',
+                  background: 'linear-gradient(135deg, #f5f5f5, #e5e5e5)',
+                  borderRadius: '50%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <AlertTriangle size={36} color="#a3a3a3" style={{ opacity: 0.6 }} />
+                </div>
+                <h3 style={{ margin: '0 0 8px 0', fontSize: '18px', fontWeight: '600', color: '#404040' }}>
+                  No Pending Requests
+                </h3>
+                <p style={{ margin: 0, fontSize: '14px', color: '#737373' }}>
+                  All registration requests have been processed
+                </p>
+              </div>
+            ) : (
+              <div style={{ maxHeight: '65vh', overflowY: 'auto', padding: '16px' }}>
+                {pendingRequests.map((request, index) => (
+                  <div
+                    key={request.id}
+                    style={{
+                      background: '#ffffff',
+                      padding: '16px',
+                      borderRadius: '10px',
+                      marginBottom: '10px',
+                      border: '1px solid #e5e5e5',
+                      boxShadow: '0 2px 6px rgba(0, 0, 0, 0.04)',
+                      transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+                      position: 'relative',
+                      overflow: 'hidden'
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.boxShadow = '0 6px 12px rgba(0, 0, 0, 0.08)';
+                      e.currentTarget.style.transform = 'translateY(-1px)';
+                      e.currentTarget.style.borderColor = '#d4d4d4';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.boxShadow = '0 2px 6px rgba(0, 0, 0, 0.04)';
+                      e.currentTarget.style.transform = 'translateY(0)';
+                      e.currentTarget.style.borderColor = '#e5e5e5';
+                    }}
+                  >
+                    {/* Request number badge */}
+                    <div style={{
+                      position: 'absolute',
+                      top: '12px',
+                      right: '12px',
+                      background: 'linear-gradient(135deg, #f5f5f5, #e5e5e5)',
+                      color: '#525252',
+                      padding: '3px 8px',
+                      borderRadius: '12px',
+                      fontSize: '10px',
+                      fontWeight: '600',
+                      letterSpacing: '0.3px'
+                    }}>
+                      #{index + 1}
+                    </div>
+
+                    {/* User info header - name and avatar only */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px', paddingBottom: '14px', borderBottom: '1px solid #f5f5f5' }}>
+                      <div style={{
+                        width: '40px',
+                        height: '40px',
+                        borderRadius: '50%',
+                        background: 'linear-gradient(135deg, #e5e5e5, #d4d4d4)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '14px',
+                        fontWeight: '600',
+                        color: '#525252',
+                        flexShrink: 0
+                      }}>
+                        {request.first_name.charAt(0)}{request.last_name.charAt(0)}
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <h4 style={{
+                          margin: 0,
+                          fontSize: '16px',
+                          fontWeight: '600',
+                          color: '#0a0a0a',
+                          letterSpacing: '-0.2px'
+                        }}>
+                          {request.first_name} {request.last_name}
+                        </h4>
+                      </div>
+                    </div>
+
+                    {/* Details grid with username and email */}
+                    <div style={{
+                      display: 'grid',
+                      gridTemplateColumns: '1fr 1fr',
+                      gap: '14px',
+                      marginBottom: '14px'
+                    }}>
+                      <div>
+                        <div style={{
+                          fontSize: '10px',
+                          color: '#737373',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.8px',
+                          fontWeight: '600',
+                          marginBottom: '6px'
+                        }}>
+                          Username
+                        </div>
+                        <div style={{
+                          fontSize: '13px',
+                          color: '#171717',
+                          fontWeight: '500',
+                          fontFamily: 'monospace',
+                          background: '#fafafa',
+                          padding: '6px 8px',
+                          borderRadius: '4px',
+                          border: '1px solid #f0f0f0',
+                          wordBreak: 'break-all'
+                        }}>
+                          {request.username || 'N/A'}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{
+                          fontSize: '10px',
+                          color: '#737373',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.8px',
+                          fontWeight: '600',
+                          marginBottom: '6px'
+                        }}>
+                          Email
+                        </div>
+                        <div style={{
+                          fontSize: '13px',
+                          color: '#171717',
+                          fontWeight: '500',
+                          wordBreak: 'break-all'
+                        }}>
+                          {request.email}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{
+                          fontSize: '10px',
+                          color: '#737373',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.8px',
+                          fontWeight: '600',
+                          marginBottom: '6px'
+                        }}>
+                          Role
+                        </div>
+                        <div style={{
+                          display: 'inline-block',
+                          padding: '6px 10px',
+                          background: 'linear-gradient(135deg, #fafafa, #f0f0f0)',
+                          color: '#262626',
+                          borderRadius: '4px',
+                          fontSize: '12px',
+                          fontWeight: '600',
+                          border: '1px solid #e5e5e5'
+                        }}>
+                          {request.role === 'dba' ? 'Database Administrator' : 'Developer'}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{
+                          fontSize: '10px',
+                          color: '#737373',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.8px',
+                          fontWeight: '600',
+                          marginBottom: '6px'
+                        }}>
+                          Client
+                        </div>
+                        <div style={{
+                          fontSize: '13px',
+                          color: '#171717',
+                          fontWeight: '500',
+                          wordBreak: 'break-word'
+                        }}>
+                          {request.department || 'N/A'}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{
+                          fontSize: '10px',
+                          color: '#737373',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.8px',
+                          fontWeight: '600',
+                          marginBottom: '6px'
+                        }}>
+                          Phone
+                        </div>
+                        <div style={{
+                          fontSize: '13px',
+                          color: '#171717',
+                          fontWeight: '500',
+                          wordBreak: 'break-all'
+                        }}>
+                          {request.phone || 'N/A'}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{
+                          fontSize: '10px',
+                          color: '#737373',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.8px',
+                          fontWeight: '600',
+                          marginBottom: '6px'
+                        }}>
+                          Requested At
+                        </div>
+                        <div style={{
+                          fontSize: '13px',
+                          color: '#171717',
+                          fontWeight: '500'
+                        }}>
+                          {new Date(request.created_at).toLocaleString('en-US', {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Compact action buttons */}
+                    <div style={{
+                      display: 'flex',
+                      gap: '8px',
+                      marginTop: '12px',
+                      paddingTop: '12px',
+                      borderTop: '1px solid #f5f5f5'
+                    }}>
+                      <button
+                        onClick={async () => {
+                          try {
+                            await api.post(`/api/auth/approve-request/${request.id}/`);
+                            alert(`Approved registration for ${request.first_name} ${request.last_name}`);
+                            await fetchPendingRequests();
+                            await fetchStats();
+                          } catch (error) {
+                            alert(`Failed to approve: ${error.response?.data?.error || 'Unknown error'}`);
+                          }
+                        }}
+                        style={{
+                          flex: 1,
+                          padding: '8px 16px',
+                          background: 'linear-gradient(135deg, #16a34a, #15803d)',
+                          color: '#ffffff',
+                          border: 'none',
+                          borderRadius: '6px',
+                          fontSize: '12px',
+                          fontWeight: '600',
+                          cursor: 'pointer',
+                          transition: 'all 0.2s ease',
+                          boxShadow: '0 2px 4px rgba(22, 163, 74, 0.2)',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.3px'
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.transform = 'translateY(-1px)';
+                          e.currentTarget.style.boxShadow = '0 3px 8px rgba(22, 163, 74, 0.3)';
+                          e.currentTarget.style.background = 'linear-gradient(135deg, #15803d, #166534)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.transform = 'translateY(0)';
+                          e.currentTarget.style.boxShadow = '0 2px 4px rgba(22, 163, 74, 0.2)';
+                          e.currentTarget.style.background = 'linear-gradient(135deg, #16a34a, #15803d)';
+                        }}
+                      >
+                        ✓ Approve
+                      </button>
+                      <button
+                        onClick={async () => {
+                          try {
+                            await api.post(`/api/auth/reject-request/${request.id}/`);
+                            alert(`Rejected registration for ${request.first_name} ${request.last_name}`);
+                            await fetchPendingRequests();
+                            await fetchStats();
+                          } catch (error) {
+                            alert(`Failed to reject: ${error.response?.data?.error || 'Unknown error'}`);
+                          }
+                        }}
+                        style={{
+                          flex: 1,
+                          padding: '8px 16px',
+                          background: 'linear-gradient(135deg, #dc2626, #b91c1c)',
+                          color: '#ffffff',
+                          border: 'none',
+                          borderRadius: '6px',
+                          fontSize: '12px',
+                          fontWeight: '600',
+                          cursor: 'pointer',
+                          transition: 'all 0.2s ease',
+                          boxShadow: '0 2px 4px rgba(220, 38, 38, 0.2)',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.3px'
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.transform = 'translateY(-1px)';
+                          e.currentTarget.style.boxShadow = '0 3px 8px rgba(220, 38, 38, 0.3)';
+                          e.currentTarget.style.background = 'linear-gradient(135deg, #b91c1c, #991b1b)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.transform = 'translateY(0)';
+                          e.currentTarget.style.boxShadow = '0 2px 4px rgba(220, 38, 38, 0.2)';
+                          e.currentTarget.style.background = 'linear-gradient(135deg, #dc2626, #b91c1c)';
+                        }}
+                      >
+                        ✕ Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </ModalContent>
         </Modal>
       )}

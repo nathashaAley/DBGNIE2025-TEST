@@ -454,7 +454,7 @@ const BlockingSessionsCard = ({ connectedDatabase, databases, user }) => {
               <Shield size={18} />
             </div>
             <div className="title">
-              <h3>Blocking Sessions</h3>
+              <h3>Your Blocking Sessions</h3>
               <p className="subtitle">Connect to a database to monitor blocking</p>
             </div>
           </div>
@@ -477,9 +477,9 @@ const BlockingSessionsCard = ({ connectedDatabase, databases, user }) => {
             {hasBlockingIssues ? <AlertTriangle size={18} /> : <Shield size={18} />}
           </div>
           <div className="title">
-            <h3>Blocking Sessions</h3>
+            <h3>Your Blocking Sessions</h3>
             <p className="subtitle">
-              {loading ? 'Checking...' : 
+              {loading ? 'Checking...' :
                hasBlockingIssues ? `${blockingSessions.length} session${blockingSessions.length !== 1 ? 's' : ''} affecting you` :
                'No blocking detected'}
             </p>

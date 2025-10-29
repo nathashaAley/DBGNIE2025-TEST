@@ -27,18 +27,29 @@ class AuthService {
   async register(userData) {
     try {
       const response = await api.post('/api/auth/register/', userData);
-      
+
       const { access_token, refresh_token, user } = response.data;
-      
+
       // Store tokens and user data
       localStorage.setItem('accessToken', access_token);
       localStorage.setItem('refreshToken', refresh_token);
       localStorage.setItem('user', JSON.stringify(user));
-      
+
       return { success: true, user, message: response.data.message };
     } catch (error) {
-      const errorMessage = error.response?.data?.message || 
+      const errorMessage = error.response?.data?.message ||
                           'Registration failed. Please try again.';
+      return { success: false, message: errorMessage, errors: error.response?.data };
+    }
+  }
+
+  async requestRegistration(userData) {
+    try {
+      const response = await api.post('/api/auth/registration-request/', userData);
+      return { success: true, message: response.data.message || 'Registration request submitted successfully. You will be notified once approved.' };
+    } catch (error) {
+      const errorMessage = error.response?.data?.message ||
+                          'Failed to submit registration request. Please try again.';
       return { success: false, message: errorMessage, errors: error.response?.data };
     }
   }

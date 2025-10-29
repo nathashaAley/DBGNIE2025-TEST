@@ -19,23 +19,23 @@ const ChartHeader = styled.div`
   align-items: center;
   margin-bottom: 12px;
   flex-shrink: 0;
-  
+
   .left {
     display: flex;
     align-items: center;
     gap: 8px;
-    
+
     .icon {
-      width: 24px;
-      height: 24px;
+      width: 32px;
+      height: 32px;
       background: linear-gradient(135deg, #3b82f6, #1e40af);
-      border-radius: 6px;
+      border-radius: 8px;
       display: flex;
       align-items: center;
       justify-content: center;
       color: white;
     }
-    
+
     .title {
       h3 {
         color: #111827;
@@ -43,7 +43,7 @@ const ChartHeader = styled.div`
         font-weight: 600;
         margin: 0 0 2px 0;
       }
-      
+
       .subtitle {
         color: #6b7280;
         font-size: 11px;
@@ -55,7 +55,7 @@ const ChartHeader = styled.div`
       }
     }
   }
-  
+
   .right {
     display: flex;
     align-items: center;
@@ -541,7 +541,16 @@ const CpuUtilizationChart = ({ connectedDatabase, databases }) => {
   const intervalRef = useRef(null);
 
   // Get connected database info
-  const connectedDbInfo = databases.find(db => connectedDatabase && connectedDatabase.has(db.id));
+  // Handle both Set (developer dashboard) and number (DBA dashboard) formats
+  const connectedDbInfo = databases.find(db => {
+    if (!connectedDatabase) return false;
+    // If connectedDatabase is a Set (developer dashboard)
+    if (connectedDatabase.has) {
+      return connectedDatabase.has(db.id);
+    }
+    // If connectedDatabase is a number/ID (DBA dashboard)
+    return db.id === connectedDatabase;
+  });
 
   // Generate realistic live CPU data
   const generateSampleData = useCallback(() => {
@@ -922,7 +931,7 @@ const CpuUtilizationChart = ({ connectedDatabase, databases }) => {
         <ChartHeader>
           <div className="left">
             <div className="icon">
-              <Activity size={18} />
+              <Activity size={22} />
             </div>
             <div className="title">
               <h3>CPU Utilization</h3>
@@ -959,7 +968,7 @@ const CpuUtilizationChart = ({ connectedDatabase, databases }) => {
       <ChartHeader>
         <div className="left">
           <div className="icon">
-            <TrendingUp size={14} />
+            <TrendingUp size={22} />
           </div>
           <div className="title">
             <h3>CPU Utilization</h3>

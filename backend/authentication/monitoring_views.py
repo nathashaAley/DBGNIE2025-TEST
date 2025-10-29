@@ -279,31 +279,34 @@ class DatabaseMonitoring:
             cursor = connection.cursor()
             
             query = """
-            SELECT 
-                s.sid,
-                s.serial#,
-                s.username,
-                s.program,
-                s.machine,
-                s.status,
-                s.logon_time,
-                ROUND((SYSDATE - s.logon_time) * 24 * 60, 2) as session_duration_minutes,
-                NVL(sql.sql_text, 'No SQL available') as sql_text,
-                NVL(lop.totalwork, 0) as totalwork,
-                NVL(lop.sofar, 0) as sofar,
-                ROUND(CASE WHEN NVL(lop.totalwork, 0) > 0 THEN (NVL(lop.sofar, 0)/NVL(lop.totalwork, 1))*100 ELSE 0 END, 2) as percent_complete,
-                NVL(lop.time_remaining, 0) as time_remaining,
-                NVL(lop.elapsed_seconds, 0) as elapsed_seconds,
-                NVL(lop.message, 'No message') as message
-            FROM v$session s
-            LEFT JOIN v$sqlarea sql ON s.sql_hash_value = sql.hash_value
-            LEFT JOIN v$session_longops lop ON s.sid = lop.sid AND s.serial# = lop.serial#
-            WHERE s.username IS NOT NULL
-            AND s.username NOT IN ('SYS', 'SYSTEM', 'DBSNMP', 'SYSMAN')
-            AND (SYSDATE - s.logon_time) * 24 * 60 > 30
-            AND s.status = 'ACTIVE'
-            AND ROWNUM <= 50
-            ORDER BY session_duration_minutes DESC
+            SELECT * FROM (
+                SELECT DISTINCT
+                    s.sid,
+                    s.serial#,
+                    s.username,
+                    s.program,
+                    s.machine,
+                    s.status,
+                    s.logon_time,
+                    ROUND((SYSDATE - s.logon_time) * 24 * 60, 2) as session_duration_minutes,
+                    NVL(sql.sql_text, 'No SQL available') as sql_text,
+                    MAX(NVL(lop.totalwork, 0)) as totalwork,
+                    MAX(NVL(lop.sofar, 0)) as sofar,
+                    ROUND(CASE WHEN MAX(NVL(lop.totalwork, 0)) > 0 THEN (MAX(NVL(lop.sofar, 0))/MAX(NVL(lop.totalwork, 1)))*100 ELSE 0 END, 2) as percent_complete,
+                    MAX(NVL(lop.time_remaining, 0)) as time_remaining,
+                    MAX(NVL(lop.elapsed_seconds, 0)) as elapsed_seconds,
+                    MAX(NVL(lop.message, 'No message')) as message
+                FROM v$session s
+                LEFT JOIN v$sqlarea sql ON s.sql_hash_value = sql.hash_value
+                LEFT JOIN v$session_longops lop ON s.sid = lop.sid AND s.serial# = lop.serial#
+                WHERE s.username IS NOT NULL
+                AND s.username NOT IN ('SYS', 'SYSTEM', 'DBSNMP', 'SYSMAN')
+                AND (SYSDATE - s.logon_time) * 24 * 60 > 30
+                AND s.status = 'ACTIVE'
+                GROUP BY s.sid, s.serial#, s.username, s.program, s.machine, s.status, s.logon_time, sql.sql_text
+                ORDER BY session_duration_minutes DESC
+            )
+            WHERE ROWNUM <= 50
             """
             
             cursor.execute(query)
@@ -342,44 +345,188 @@ class DatabaseMonitoring:
         Get mount space monitoring information using SSH connection
         """
         try:
-            if not database.application_hostname or not database.os_user_name:
-                return {'error': 'SSH connection details not configured for this database'}
-            
+            # Check for required SSH credentials
+            missing_fields = []
+            if not database.application_hostname:
+                missing_fields.append('application_hostname')
+            if not database.os_user_name:
+                missing_fields.append('os_user_name')
+            if not database.os_user_password:
+                missing_fields.append('os_user_password')
+
+            if missing_fields:
+                logger.warning(f"Missing SSH credentials for database {database.id}: {', '.join(missing_fields)}")
+                return {
+                    'error': 'SSH connection details not configured for this database',
+                    'missing_fields': missing_fields,
+                    'details': f"Please configure: {', '.join(missing_fields)}"
+                }
+
             import paramiko
             ssh_client = paramiko.SSHClient()
             ssh_client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
             
-            # Connect via SSH
+            # Connect via SSH with optimized settings
             ssh_client.connect(
                 hostname=database.application_hostname,
                 port=database.ssh_port or 22,
                 username=database.os_user_name,
                 password=database.os_user_password,
-                timeout=10
+                timeout=15,  # Increased timeout for slow networks
+                banner_timeout=15,
+                auth_timeout=15
             )
-            
-            # Get filesystem information
-            stdin, stdout, stderr = ssh_client.exec_command('df -h | grep -v tmpfs | grep -v udev')
-            df_output = stdout.read().decode().strip()
-            
-            # Get specific Oracle-related mounts
-            oracle_mounts_cmd = """
-            df -h | egrep '(oracle|app|db|data|arch|redo|temp|backup)' | head -20
-            """
-            stdin, stdout, stderr = ssh_client.exec_command(oracle_mounts_cmd)
-            oracle_output = stdout.read().decode().strip()
-            
-            # Get load average and system info
-            stdin, stdout, stderr = ssh_client.exec_command('uptime')
-            uptime_output = stdout.read().decode().strip()
-            
-            # Get memory information
-            stdin, stdout, stderr = ssh_client.exec_command('free -h')
-            memory_output = stdout.read().decode().strip()
-            
+
+            # Try combined command first for performance, fallback to individual if needed
+            use_combined = True
+
+            if use_combined:
+                # Execute all commands in a single SSH session for better performance
+                combined_cmd = """
+                echo "===DF_OUTPUT===" && df -h | grep -v tmpfs | grep -v udev && \
+                echo "===DF_INODE_OUTPUT===" && df -ih | grep -v tmpfs | grep -v udev && \
+                echo "===ORACLE_OUTPUT===" && df -h | egrep '(oracle|app|db|data|arch|redo|temp|backup)' | head -20 && \
+                echo "===ORACLE_INODE_OUTPUT===" && df -ih | egrep '(oracle|app|db|data|arch|redo|temp|backup)' | head -20 && \
+                echo "===UPTIME_OUTPUT===" && uptime && \
+                echo "===MEMORY_OUTPUT===" && free -h
+                """
+
+                stdin, stdout, stderr = ssh_client.exec_command(combined_cmd)
+                combined_output = stdout.read().decode().strip()
+                stderr_output = stderr.read().decode().strip()
+            else:
+                # Fallback: Execute commands individually
+                logger.info("Using individual SSH commands")
+
+                stdin, stdout, stderr = ssh_client.exec_command('df -h | grep -v tmpfs | grep -v udev')
+                df_output_raw = stdout.read().decode().strip()
+
+                stdin, stdout, stderr = ssh_client.exec_command('df -ih | grep -v tmpfs | grep -v udev')
+                df_inode_output_raw = stdout.read().decode().strip()
+
+                stdin, stdout, stderr = ssh_client.exec_command("df -h | egrep '(oracle|app|db|data|arch|redo|temp|backup)' | head -20")
+                oracle_output_raw = stdout.read().decode().strip()
+
+                stdin, stdout, stderr = ssh_client.exec_command("df -ih | egrep '(oracle|app|db|data|arch|redo|temp|backup)' | head -20")
+                oracle_inode_output_raw = stdout.read().decode().strip()
+
+                stdin, stdout, stderr = ssh_client.exec_command('uptime')
+                uptime_output_raw = stdout.read().decode().strip()
+
+                stdin, stdout, stderr = ssh_client.exec_command('free -h')
+                memory_output_raw = stdout.read().decode().strip()
+
             ssh_client.close()
+
+            # Parse outputs based on execution mode
+            df_output = ''
+            df_inode_output = ''
+            oracle_output = ''
+            oracle_inode_output = ''
+            uptime_output = ''
+            memory_output = ''
+
+            if use_combined:
+                # Log the raw output for debugging
+                logger.info(f"Combined SSH command output length: {len(combined_output)} bytes")
+                logger.info(f"Combined output preview (first 500 chars): {combined_output[:500]}")
+                if stderr_output:
+                    logger.warning(f"SSH stderr output: {stderr_output}")
+
+                # Parse combined output by markers
+                if '===DF_OUTPUT===' in combined_output:
+                    parts = combined_output.split('===DF_OUTPUT===')
+                    if len(parts) > 1:
+                        if '===DF_INODE_OUTPUT===' in parts[1]:
+                            df_output = parts[1].split('===DF_INODE_OUTPUT===')[0].strip()
+                        else:
+                            df_output = parts[1].strip()
+
+                if '===DF_INODE_OUTPUT===' in combined_output:
+                    parts = combined_output.split('===DF_INODE_OUTPUT===')
+                    if len(parts) > 1:
+                        if '===ORACLE_OUTPUT===' in parts[1]:
+                            df_inode_output = parts[1].split('===ORACLE_OUTPUT===')[0].strip()
+                        else:
+                            df_inode_output = parts[1].strip()
+
+                if '===ORACLE_OUTPUT===' in combined_output:
+                    parts = combined_output.split('===ORACLE_OUTPUT===')
+                    if len(parts) > 1:
+                        if '===ORACLE_INODE_OUTPUT===' in parts[1]:
+                            oracle_output = parts[1].split('===ORACLE_INODE_OUTPUT===')[0].strip()
+                        else:
+                            oracle_output = parts[1].strip()
+
+                if '===ORACLE_INODE_OUTPUT===' in combined_output:
+                    parts = combined_output.split('===ORACLE_INODE_OUTPUT===')
+                    if len(parts) > 1:
+                        if '===UPTIME_OUTPUT===' in parts[1]:
+                            oracle_inode_output = parts[1].split('===UPTIME_OUTPUT===')[0].strip()
+                        else:
+                            oracle_inode_output = parts[1].strip()
+
+                if '===UPTIME_OUTPUT===' in combined_output:
+                    parts = combined_output.split('===UPTIME_OUTPUT===')
+                    if len(parts) > 1:
+                        if '===MEMORY_OUTPUT===' in parts[1]:
+                            uptime_output = parts[1].split('===MEMORY_OUTPUT===')[0].strip()
+                        else:
+                            uptime_output = parts[1].strip()
+
+                if '===MEMORY_OUTPUT===' in combined_output:
+                    parts = combined_output.split('===MEMORY_OUTPUT===')
+                    if len(parts) > 1:
+                        memory_output = parts[1].strip()
+            else:
+                # Use individual command outputs
+                df_output = df_output_raw
+                df_inode_output = df_inode_output_raw
+                oracle_output = oracle_output_raw
+                oracle_inode_output = oracle_inode_output_raw
+                uptime_output = uptime_output_raw
+                memory_output = memory_output_raw
+
+            # Log parsed sections
+            logger.info(f"Parsed df_output lines: {len(df_output.split(chr(10))) if df_output else 0}")
+            logger.info(f"Parsed df_inode_output lines: {len(df_inode_output.split(chr(10))) if df_inode_output else 0}")
+            logger.info(f"df_output preview: {df_output[:200] if df_output else 'empty'}")
             
-            # Parse filesystem data
+            # Parse inode data into a dictionary for quick lookup by mount point
+            inode_data = {}
+            for line in df_inode_output.split('\n'):
+                if line.strip() and not line.startswith('Filesystem'):
+                    parts = line.split()
+                    if len(parts) >= 6:
+                        try:
+                            mount_point = parts[5]
+                            inode_data[mount_point] = {
+                                'inodes_total': parts[1],
+                                'inodes_used': parts[2],
+                                'inodes_available': parts[3],
+                                'inodes_used_percent': int(parts[4].replace('%', ''))
+                            }
+                        except (ValueError, IndexError):
+                            continue
+
+            # Parse Oracle inode data
+            oracle_inode_data = {}
+            for line in oracle_inode_output.split('\n'):
+                if line.strip() and not line.startswith('Filesystem'):
+                    parts = line.split()
+                    if len(parts) >= 6:
+                        try:
+                            mount_point = parts[5]
+                            oracle_inode_data[mount_point] = {
+                                'inodes_total': parts[1],
+                                'inodes_used': parts[2],
+                                'inodes_available': parts[3],
+                                'inodes_used_percent': int(parts[4].replace('%', ''))
+                            }
+                        except (ValueError, IndexError):
+                            continue
+
+            # Parse filesystem data and merge with inode data
             filesystems = []
             for line in df_output.split('\n'):
                 if line.strip() and not line.startswith('Filesystem'):
@@ -387,18 +534,26 @@ class DatabaseMonitoring:
                     if len(parts) >= 6:
                         try:
                             used_percent = int(parts[4].replace('%', ''))
-                            filesystems.append({
+                            mount_point = parts[5]
+
+                            filesystem_entry = {
                                 'filesystem': parts[0],
                                 'size': parts[1],
                                 'used': parts[2],
                                 'available': parts[3],
                                 'used_percent': used_percent,
-                                'mount_point': parts[5]
-                            })
+                                'mount_point': mount_point
+                            }
+
+                            # Add inode information if available
+                            if mount_point in inode_data:
+                                filesystem_entry.update(inode_data[mount_point])
+
+                            filesystems.append(filesystem_entry)
                         except (ValueError, IndexError):
                             continue
-            
-            # Parse Oracle-specific mounts
+
+            # Parse Oracle-specific mounts and merge with inode data
             oracle_filesystems = []
             for line in oracle_output.split('\n'):
                 if line.strip() and not line.startswith('Filesystem'):
@@ -406,17 +561,31 @@ class DatabaseMonitoring:
                     if len(parts) >= 6:
                         try:
                             used_percent = int(parts[4].replace('%', ''))
-                            oracle_filesystems.append({
+                            mount_point = parts[5]
+
+                            oracle_entry = {
                                 'filesystem': parts[0],
                                 'size': parts[1],
                                 'used': parts[2],
                                 'available': parts[3],
                                 'used_percent': used_percent,
-                                'mount_point': parts[5]
-                            })
+                                'mount_point': mount_point
+                            }
+
+                            # Add inode information if available
+                            if mount_point in oracle_inode_data:
+                                oracle_entry.update(oracle_inode_data[mount_point])
+
+                            oracle_filesystems.append(oracle_entry)
                         except (ValueError, IndexError):
                             continue
-            
+
+            # Log parsing results
+            logger.info(f"✅ Parsed {len(filesystems)} filesystems from df output")
+            logger.info(f"✅ Parsed {len(oracle_filesystems)} oracle filesystems")
+            logger.info(f"✅ Parsed {len(inode_data)} inode entries")
+            logger.info(f"✅ Parsed {len(oracle_inode_data)} oracle inode entries")
+
             # Parse uptime and load
             load_info = {}
             if uptime_output:
@@ -462,9 +631,30 @@ class DatabaseMonitoring:
                 }
             }
             
+        except ImportError as e:
+            logger.error(f"Paramiko import error: {str(e)}")
+            return {
+                'error': 'SSH library (paramiko) not installed on backend server',
+                'details': 'Install with: pip install paramiko'
+            }
+        except paramiko.AuthenticationException as e:
+            logger.error(f"SSH authentication failed for {database.application_hostname}: {str(e)}")
+            return {
+                'error': 'SSH authentication failed',
+                'details': 'Invalid username or password. Please verify OS credentials.'
+            }
+        except paramiko.SSHException as e:
+            logger.error(f"SSH connection error for {database.application_hostname}: {str(e)}")
+            return {
+                'error': 'SSH connection failed',
+                'details': f'Could not establish SSH connection: {str(e)}'
+            }
         except Exception as e:
             logger.error(f"Error getting mount space information: {str(e)}")
-            return {'error': f'Failed to retrieve mount space data: {str(e)}'}
+            return {
+                'error': f'Failed to retrieve mount space data',
+                'details': str(e)
+            }
     
     @staticmethod
     def get_cpu_and_performance_metrics(connection):
@@ -1084,11 +1274,26 @@ def get_comprehensive_monitoring(request):
             
             # Get mount space data with timeout (this uses SSH, not database connection)
             try:
-                with timeout_handler(8):  # 8 second timeout for mount space
+                with timeout_handler(20):  # 20 second timeout for mount space (increased for slow networks)
                     mount_space_data = DatabaseMonitoring.get_mount_space_monitoring(db_or_error)
+
+                # If the result itself contains an error (from SSH issues), preserve it
+                if isinstance(mount_space_data, dict) and 'error' in mount_space_data:
+                    logger.warning(f"Mount space data returned error: {mount_space_data.get('error')}")
+                    # Don't wrap it, just pass it through to preserve details
+
+            except TimeoutError as e:
+                logger.warning(f"Mount space data fetch timed out after 8 seconds")
+                mount_space_data = {
+                    'error': 'Mount space monitoring timed out',
+                    'details': 'SSH connection took too long to respond (>8 seconds)'
+                }
             except Exception as e:
                 logger.warning(f"Failed to get mount space data: {str(e)}")
-                mount_space_data = {'error': f'Mount space monitoring unavailable: {str(e)}'}
+                mount_space_data = {
+                    'error': f'Mount space monitoring unavailable',
+                    'details': str(e)
+                }
             
             return Response({
                 'success': True,
@@ -2478,11 +2683,13 @@ def execute_oracle_query(request):
             }, status=status.HTTP_400_BAD_REQUEST)
 
         # Get database connection
-        connection, error = DatabaseMonitoring.get_database_connection(database_id, request.user)
-        if error:
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if connection is None:
+            # Connection failed, db_or_error contains error dict
+            error_msg = db_or_error.get('error', 'Connection failed') if isinstance(db_or_error, dict) else 'Connection failed'
             return Response({
                 'success': False,
-                'error': error.get('error', 'Connection failed')
+                'error': error_msg
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         try:
@@ -2542,19 +2749,23 @@ def get_tablespace_datafiles(request, tablespace_name):
     """
     try:
         database_id = request.GET.get('database_id')
+        logger.info(f"📁 Fetching datafiles for tablespace: {tablespace_name}, database_id: {database_id}")
 
         if not database_id:
+            logger.warning("Missing database_id parameter")
             return Response({
                 'success': False,
                 'error': 'Database ID is required'
             }, status=status.HTTP_400_BAD_REQUEST)
 
         # Get database connection
-        connection, error = DatabaseMonitoring.get_database_connection(database_id, request.user)
-        if error:
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if connection is None:
+            # Connection failed, db_or_error contains error dict
+            error_msg = db_or_error.get('error', 'Connection failed') if isinstance(db_or_error, dict) else 'Connection failed'
             return Response({
                 'success': False,
-                'error': error.get('error', 'Connection failed')
+                'error': error_msg
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         try:
@@ -2576,7 +2787,9 @@ def get_tablespace_datafiles(request, tablespace_name):
                 ORDER BY file_id
             """
 
+            logger.info(f"Executing query for tablespace: {tablespace_name}")
             cursor.execute(query, {'tablespace_name': tablespace_name})
+            logger.info("Query executed successfully")
 
             # Get column names
             column_names = [desc[0] for desc in cursor.description]
@@ -2596,6 +2809,7 @@ def get_tablespace_datafiles(request, tablespace_name):
             cursor.close()
             connection.close()
 
+            logger.info(f"✅ Successfully fetched {len(datafiles)} datafiles for {tablespace_name}")
             return Response({
                 'success': True,
                 'datafiles': datafiles,
@@ -2620,6 +2834,120 @@ def get_tablespace_datafiles(request, tablespace_name):
         return Response({
             'success': False,
             'error': 'Failed to process tablespace datafiles request'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def get_tablespace_fragmentation(request, tablespace_name):
+    """
+    Get fragmentation analysis for a specific tablespace
+    """
+    try:
+        database_id = request.GET.get('database_id')
+        logger.info(f"📊 Fetching fragmentation data for tablespace: {tablespace_name}, database_id: {database_id}")
+
+        if not database_id:
+            logger.warning("Missing database_id parameter")
+            return Response({
+                'success': False,
+                'error': 'Database ID is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Get database connection
+        connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
+        if connection is None:
+            # Connection failed, db_or_error contains error dict
+            error_msg = db_or_error.get('error', 'Connection failed') if isinstance(db_or_error, dict) else 'Connection failed'
+            return Response({
+                'success': False,
+                'error': error_msg
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        try:
+            cursor = connection.cursor()
+
+            # FAST QUERY - Only queries dba_free_space (not dba_extents which is slow!)
+            # This is the same efficient approach as the old working code
+            fragmentation_query = """
+                SELECT
+                    COUNT(*) AS free_extents,
+                    ROUND(MAX(bytes)/1024/1024, 2) AS max_free_mb,
+                    ROUND(MIN(bytes)/1024/1024, 2) AS min_free_mb
+                FROM dba_free_space
+                WHERE tablespace_name = UPPER(:tablespace_name)
+            """
+
+            logger.info(f"Executing FAST fragmentation query for tablespace: {tablespace_name}")
+            cursor.execute(fragmentation_query, {'tablespace_name': tablespace_name})
+            frag_result = cursor.fetchone()
+
+            if not frag_result or frag_result[0] is None:
+                # No free space found - tablespace might be full or temporary
+                free_extents = 0
+                max_free_mb = 0
+                min_free_mb = 0
+            else:
+                free_extents = int(frag_result[0]) if frag_result[0] else 0
+                max_free_mb = float(frag_result[1]) if frag_result[1] else 0
+                min_free_mb = float(frag_result[2]) if frag_result[2] else 0
+
+            # Determine fragmentation status based on free extents count
+            # This matches the logic from the old code
+            if free_extents > 50:
+                frag_status = "Highly Fragmented"
+                frag_status_class = "status-critical"
+            elif free_extents > 20:
+                frag_status = "Moderately Fragmented"
+                frag_status_class = "status-warning"
+            else:
+                frag_status = "Good"
+                frag_status_class = "status-ok"
+
+            fragmentation_data = {
+                'freeExtents': free_extents,
+                'maxFreeKB': max_free_mb * 1024,  # Convert back to KB for consistency
+                'minFreeKB': min_free_mb * 1024,  # Convert back to KB for consistency
+                'maxFreeMB': max_free_mb,
+                'minFreeMB': min_free_mb,
+                'status': frag_status,
+                'statusClass': frag_status_class
+            }
+
+            cursor.close()
+            connection.close()
+
+            logger.info(f"✅ Successfully fetched fragmentation data for {tablespace_name}:")
+            logger.info(f"   Free Extents: {free_extents}")
+            logger.info(f"   Max Free: {max_free_mb}MB")
+            logger.info(f"   Min Free: {min_free_mb}MB")
+            logger.info(f"   Status: {frag_status}")
+
+            return Response({
+                'success': True,
+                'fragmentation': fragmentation_data,
+                'tablespace_name': tablespace_name
+            })
+
+        except Exception as e:
+            try:
+                cursor.close()
+                connection.close()
+            except:
+                pass
+
+            error_msg = str(e)
+            logger.error(f"❌ Error fetching tablespace fragmentation for {tablespace_name}: {error_msg}")
+            return Response({
+                'success': False,
+                'error': f'Failed to fetch fragmentation data: {error_msg}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    except Exception as e:
+        logger.error(f"Get tablespace fragmentation endpoint error: {str(e)}")
+        return Response({
+            'success': False,
+            'error': 'Failed to process tablespace fragmentation request'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
@@ -3118,5 +3446,386 @@ def create_user(request):
         return Response({
             'error': 'Failed to create user'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_filesystem_status(request, database_id):
+    """
+    Get EBS filesystem status from ADOP command
+    Connects to application tier, executes adop -status -detail command
+    """
+    try:
+        user = request.user
+        database = Database.objects.get(id=database_id)
+
+        # Check if user has access to this database
+        if user.role in ['dba', 'user']:
+            if not user.department or database.client_name.upper() != user.department.upper():
+                return Response({
+                    'success': False,
+                    'error': 'Access denied. Database does not belong to your client.'
+                }, status=status.HTTP_403_FORBIDDEN)
+
+        # Check if application tier connection details are configured
+        if not database.application_hostname or not database.application_user or not database.application_user_password:
+            return Response({
+                'success': False,
+                'error': 'Application tier connection details not configured for this database.',
+                'needs_configuration': True
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Import paramiko for SSH connection
+        try:
+            import paramiko
+        except ImportError:
+            return Response({
+                'success': False,
+                'error': 'SSH library not available. Please contact administrator.'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        # Establish SSH connection
+        ssh_client = paramiko.SSHClient()
+        ssh_client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+
+        try:
+            # Connect to application server as the initial user (e.g., mushah)
+            ssh_client.connect(
+                hostname=database.application_hostname,
+                port=database.ssh_port or 22,
+                username=database.os_user_name or database.application_user,
+                password=database.os_user_password or database.application_user_password,
+                timeout=30
+            )
+
+            # Build the command to switch to EBS user and execute adop
+            # First, we need to sudo to the EBS application user (e.g., apebpr1)
+            # Then source the environment and run adop -status -detail
+            ebs_user = database.application_user
+            os_password = database.os_user_password or database.application_user_password
+
+            # Command to sudo to EBS user, source environment, and run adop
+            command = f'''echo "{os_password}" | sudo -S su - {ebs_user} -c "
+source ~/.bash_profile 2>/dev/null || true
+echo 'r' | . {database.path_of_ebsapps_env} 2>/dev/null || true
+echo '{database.apps_password}' | adop -status -detail 2>&1
+"'''
+
+            logger.info(f"Executing adop status command for database {database_id}")
+
+            # Execute command
+            stdin, stdout, stderr = ssh_client.exec_command(command, timeout=60)
+            output = stdout.read().decode('utf-8', errors='ignore')
+            error_output = stderr.read().decode('utf-8', errors='ignore')
+
+            ssh_client.close()
+
+            # Log raw output for debugging
+            logger.info(f"Raw adop output (first 500 chars): {output[:500]}")
+            logger.info(f"Raw adop output length: {len(output)} characters")
+
+            # Parse the adop output
+            parsed_data = parse_adop_output(output)
+
+            if parsed_data:
+                # Always include raw output for now to help with debugging
+                return Response({
+                    'success': True,
+                    'data': parsed_data,
+                    'raw_output': output,  # Always include for debugging
+                    'debug_info': {
+                        'output_length': len(output),
+                        'has_session_id': parsed_data.get('session_id') is not None,
+                        'recent_cycles_count': len(parsed_data.get('recent_cycles', [])),
+                        'phases_count': len(parsed_data.get('current_cycle_phases', []))
+                    }
+                })
+            else:
+                return Response({
+                    'success': False,
+                    'error': 'Failed to parse adop output',
+                    'raw_output': output,
+                    'stderr': error_output
+                }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        except paramiko.AuthenticationException:
+            return Response({
+                'success': False,
+                'error': 'SSH authentication failed. Please check application tier credentials.'
+            }, status=status.HTTP_401_UNAUTHORIZED)
+        except paramiko.SSHException as e:
+            return Response({
+                'success': False,
+                'error': f'SSH connection error: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception as e:
+            return Response({
+                'success': False,
+                'error': f'Failed to execute adop command: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        finally:
+            try:
+                ssh_client.close()
+            except:
+                pass
+
+    except Database.DoesNotExist:
+        return Response({
+            'success': False,
+            'error': 'Database not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+    except Exception as e:
+        logger.error(f"Filesystem status error: {str(e)}")
+        return Response({
+            'success': False,
+            'error': f'Failed to retrieve filesystem status: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+def parse_adop_output(output):
+    """
+    Parse the adop -status -detail output and extract relevant information
+    """
+    try:
+        data = {
+            'session_id': None,
+            'status': None,
+            'file_system_sync_type': None,
+            'current_phase': None,
+            'run_file_system': None,
+            'patch_file_system': None,
+            'non_editioned_file_system': None,
+            'db_host': None,
+            'service_sid': None,
+            'patch_stage_top': None,
+            'current_cycle_in_progress': False,
+            'recent_cycles': [],
+            'current_cycle_phases': [],
+            'patches_applied': []
+        }
+
+        lines = output.split('\n')
+
+        # Extract session ID
+        for line in lines:
+            if 'Session Id:' in line:
+                match = re.search(r'Session Id:\s*(\d+)', line)
+                if match:
+                    data['session_id'] = match.group(1)
+
+            # Extract file system paths
+            elif 'RUN File System' in line:
+                match = re.search(r'RUN File System\s*:\s*(.+)', line)
+                if match:
+                    data['run_file_system'] = match.group(1).strip()
+
+            elif 'PATCH File System' in line:
+                match = re.search(r'PATCH File System\s*:\s*(.+)', line)
+                if match:
+                    data['patch_file_system'] = match.group(1).strip()
+
+            elif 'Non-Editioned File System' in line:
+                match = re.search(r'Non-Editioned File System\s*:\s*(.+)', line)
+                if match:
+                    data['non_editioned_file_system'] = match.group(1).strip()
+
+            # Extract DB host and service
+            elif 'DB Host:' in line:
+                match = re.search(r'DB Host:\s*(\S+)\s+Service/SID:\s*(\S+)', line)
+                if match:
+                    data['db_host'] = match.group(1)
+                    data['service_sid'] = match.group(2)
+
+            # Extract sync type
+            elif 'File System Synchronization' in line and 'Type:' in line:
+                match = re.search(r'Type:\s*(\w+)', line)
+                if match:
+                    data['file_system_sync_type'] = match.group(1)
+
+            # Extract patch stage top
+            elif 'Patch Stage Top:' in line:
+                match = re.search(r'Patch Stage Top:\s*(.+)', line)
+                if match:
+                    data['patch_stage_top'] = match.group(1).strip()
+
+            # Check if cycle is in progress
+            elif 'no Online Patching Cycle in progress' in line.lower():
+                data['current_cycle_in_progress'] = False
+            elif 'Online Patching Cycle in progress' in line:
+                data['current_cycle_in_progress'] = True
+
+        # Parse phase information (Node Name, Phase, Status, etc.)
+        in_phase_section = False
+        for line in lines:
+            if re.match(r'^Node Name\s+Node Type\s+Phase', line):
+                in_phase_section = True
+                continue
+
+            if in_phase_section:
+                if line.strip() == '' or '=' in line or 'File System' in line:
+                    in_phase_section = False
+                    continue
+
+                # Parse phase line
+                parts = line.split()
+                if len(parts) >= 4:
+                    phase_info = {
+                        'node_name': parts[0] if len(parts) > 0 else '',
+                        'node_type': parts[1] if len(parts) > 1 else '',
+                        'phase': parts[2] if len(parts) > 2 else '',
+                        'status': parts[3] if len(parts) > 3 else '',
+                        'started': ' '.join(parts[4:6]) if len(parts) > 5 else '',
+                        'finished': ' '.join(parts[6:8]) if len(parts) > 7 else '',
+                        'elapsed': parts[8] if len(parts) > 8 else ''
+                    }
+                    data['current_cycle_phases'].append(phase_info)
+
+        # Parse last 10 cycles summary
+        in_summary_section = False
+        for i, line in enumerate(lines):
+            if 'Summary of the Last 10 ADOP Cycles' in line:
+                in_summary_section = True
+                continue
+
+            if in_summary_section:
+                if line.strip() == '' or '=' in line:
+                    continue
+
+                # Skip header line
+                if 'Session ID' in line and 'Node Name' in line:
+                    continue
+
+                # Parse cycle summary line
+                parts = line.split()
+                if len(parts) >= 10 and parts[0].isdigit():
+                    cycle_info = {
+                        'session_id': parts[0],
+                        'node_name': parts[1],
+                        'node_type': parts[2],
+                        'started': parts[3],
+                        'elapsed_prepare': parts[4],
+                        'elapsed_cutover': parts[5],
+                        'elapsed_cleanup': parts[6],
+                        'elapsed_apply': parts[7],
+                        'status': parts[8],
+                        'patches': parts[9] if len(parts) > 9 else '--',
+                        'session_type': parts[10] if len(parts) > 10 else '--'
+                    }
+                    data['recent_cycles'].append(cycle_info)
+
+        # Determine overall status
+        if data['current_cycle_in_progress']:
+            data['status'] = 'IN_PROGRESS'
+        elif data['current_cycle_phases']:
+            # Check if last phase was completed
+            last_phase = data['current_cycle_phases'][-1]
+            if last_phase.get('status') == 'COMPLETED':
+                data['status'] = 'COMPLETED'
+            else:
+                data['status'] = last_phase.get('status', 'UNKNOWN')
+        else:
+            data['status'] = 'IDLE'
+
+        # Calculate priority metrics
+        from datetime import datetime, timedelta
+
+        # Priority 1: Patching Status
+        data['patching_status'] = data['status']
+        data['is_patching_in_business_hours'] = False
+        if data['current_cycle_in_progress']:
+            # Check if current time is business hours (9 AM - 5 PM)
+            current_hour = datetime.now().hour
+            data['is_patching_in_business_hours'] = 9 <= current_hour <= 17
+
+        # Priority 2: Out-of-Sync Objects (requires additional query - placeholder for now)
+        # This would need a separate SQL query to check: SELECT COUNT(*) FROM ad_adop_session_patches WHERE sync_status = 'OUT_OF_SYNC'
+        data['out_of_sync_objects'] = 0  # Placeholder - requires additional SQL query
+        data['has_sync_issues'] = False
+
+        # Priority 3: Days Since Last Patch
+        data['days_since_last_patch'] = None
+        data['last_patch_date'] = None
+        data['patch_overdue'] = False
+
+        if data['recent_cycles']:
+            # Find most recent cycle with patches applied
+            for cycle in data['recent_cycles']:
+                if cycle.get('patches') and cycle['patches'] != '--':
+                    try:
+                        # Parse date from cycle (format: DD-MMM-YY)
+                        date_str = cycle.get('started', '')
+                        if date_str:
+                            # Try to parse date
+                            try:
+                                patch_date = datetime.strptime(date_str, '%d-%b-%y')
+                                days_diff = (datetime.now() - patch_date).days
+                                data['days_since_last_patch'] = days_diff
+                                data['last_patch_date'] = date_str
+                                data['patch_overdue'] = days_diff > 60
+                                data['patch_critical_overdue'] = days_diff > 90
+                                break
+                            except:
+                                # If date parsing fails, try another format
+                                pass
+                    except:
+                        continue
+
+        # Priority 4: Failed Patches (Last 30 days)
+        data['failed_patches_count'] = 0
+        data['failed_patches'] = []
+
+        for cycle in data['recent_cycles']:
+            if cycle.get('status') and cycle['status'] != 'COMPLETE':
+                data['failed_patches_count'] += 1
+                data['failed_patches'].append({
+                    'session_id': cycle.get('session_id'),
+                    'started': cycle.get('started'),
+                    'status': cycle.get('status'),
+                    'patches': cycle.get('patches', '--')
+                })
+
+        # Priority 5: Empty Patching Cycles
+        data['empty_cycles_count'] = 0
+        data['empty_cycles'] = []
+
+        for cycle in data['recent_cycles']:
+            patches = cycle.get('patches', '--')
+            if patches == '--' or patches.strip() == '':
+                data['empty_cycles_count'] += 1
+                data['empty_cycles'].append({
+                    'session_id': cycle.get('session_id'),
+                    'started': cycle.get('started'),
+                    'status': cycle.get('status')
+                })
+
+        # Calculate health score
+        health_issues = []
+
+        if data['is_patching_in_business_hours']:
+            health_issues.append('Patching during business hours')
+
+        if data.get('out_of_sync_objects', 0) > 0:
+            health_issues.append(f"{data['out_of_sync_objects']} out-of-sync objects")
+
+        if data.get('patch_critical_overdue'):
+            health_issues.append(f"Critical: {data['days_since_last_patch']} days since last patch")
+        elif data.get('patch_overdue'):
+            health_issues.append(f"Warning: {data['days_since_last_patch']} days since last patch")
+
+        if data['failed_patches_count'] > 0:
+            health_issues.append(f"{data['failed_patches_count']} failed patches")
+
+        if data['empty_cycles_count'] > 2:
+            health_issues.append(f"{data['empty_cycles_count']} empty cycles (manual changes?)")
+
+        data['health_issues'] = health_issues
+        data['health_status'] = 'CRITICAL' if any(['Critical' in issue for issue in health_issues]) else \
+                                'WARNING' if len(health_issues) > 0 else 'HEALTHY'
+
+        return data
+
+    except Exception as e:
+        logger.error(f"Error parsing adop output: {str(e)}")
+        return None
 
 

@@ -5,61 +5,75 @@ import api from '../services/api';
 import PackageCard from './PackageCard';
 import ViewsCard from './ViewsCard';
 import ModuleFileExport from './ModuleFileExport';
+import InactiveSessionCard from './InactiveSessionCard';
+import CpuUtilizationChart from './developer/CpuUtilizationChart';
 import {
   Database, Activity, Server, AlertTriangle, BarChart3, Settings,
   CheckCircle, LogOut, RotateCw, Search, User, Bell, ChevronDown,
   Shield, TrendingUp, Menu, X, Home, FileText, Archive, Upload, Package, Eye, Download, Layers, Bot,
-  Play, FileCog, UserPlus, UserX, HardDrive, ClipboardCheck
+  Play, FileCog, UserPlus, UserX, ClipboardCheck
 } from 'lucide-react';
 
 const DashboardContainer = styled.div`
   min-height: 100vh;
   background: #f8fafc;
+
+  /* Animation for countdown spinner */
+  @keyframes spin {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
 `;
 
 const Header = styled.header`
-    background: #ffffff;
-    border-bottom: 1px solid #f1f5f9;
-    padding: 20px 32px;
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid #e5e7eb;
+    padding: 16px 40px;
     display: flex;
     justify-content: space-between;
     align-items: center;
     position: sticky;
     top: 0;
     z-index: 1000;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    transition: all 0.2s ease;
   `;
 
 const Logo = styled.div`
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 12px;
 
     .icon {
-      width: 40px;
-      height: 40px;
-      background: linear-gradient(135deg, #3b82f6, #1d4ed8);
-      border-radius: 12px;
+      width: 36px;
+      height: 36px;
+      background: linear-gradient(135deg, #6366f1, #4f46e5);
+      border-radius: 10px;
       display: flex;
       align-items: center;
       justify-content: center;
       color: white;
-      box-shadow: 0 4px 12px rgba(59, 130, 246, 0.25);
+      box-shadow: 0 2px 8px rgba(99, 102, 241, 0.2);
     }
 
     .brand {
       .name {
-        color: #0f172a;
-        font-size: 24px;
-        font-weight: 800;
+        color: #111827;
+        font-size: 20px;
+        font-weight: 700;
         margin: 0;
-        line-height: 1;
-        letter-spacing: -0.025em;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
       }
 
       .tagline {
-        color: #64748b;
-        font-size: 14px;
+        color: #6b7280;
+        font-size: 12px;
         margin: 2px 0 0 0;
         font-weight: 500;
       }
@@ -68,45 +82,45 @@ const Logo = styled.div`
 
 const NavigationSection = styled.div`
     background: #ffffff;
-    border-bottom: 1px solid #f1f5f9;
-    padding: 0 32px;
+    border-bottom: 1px solid #e5e7eb;
+    padding: 0 40px;
   `;
 
 const Navigation = styled.nav`
     display: flex;
     align-items: center;
-    gap: 0;
+    gap: 4px;
     max-width: 1400px;
     margin: 0 auto;
 
     .nav-item {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 18px 24px;
-      color: #64748b;
+      gap: 8px;
+      padding: 16px 20px;
+      color: #6b7280;
       text-decoration: none;
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 600;
       cursor: pointer;
       transition: all 0.2s ease;
-      border-bottom: 3px solid transparent;
+      border-bottom: 2px solid transparent;
       position: relative;
 
       &:hover {
-        color: #334155;
-        background: #f8fafc;
+        color: #111827;
+        background: #f9fafb;
       }
 
       &.active {
-        color: #3b82f6;
-        border-bottom-color: #3b82f6;
-        background: linear-gradient(135deg, #eff6ff, #f0f9ff);
+        color: #6366f1;
+        border-bottom-color: #6366f1;
+        background: linear-gradient(180deg, transparent, #eef2ff);
       }
 
       .icon {
-        width: 20px;
-        height: 20px;
+        width: 18px;
+        height: 18px;
         transition: color 0.2s ease;
       }
     }
@@ -115,41 +129,42 @@ const Navigation = styled.nav`
 const HeaderRight = styled.div`
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 20px;
   `;
 
 const SearchBox = styled.div`
     position: relative;
 
     input {
-      width: 280px;
-      padding: 8px 12px 8px 36px;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
+      width: 320px;
+      padding: 10px 14px 10px 40px;
+      border: 1.5px solid #e5e7eb;
+      border-radius: 12px;
       font-size: 14px;
-      background: #f8fafc;
-      transition: all 0.2s;
+      background: #f9fafb;
+      transition: all 0.2s ease;
+      font-weight: 400;
 
       &:focus {
         outline: none;
-        border-color: #3b82f6;
+        border-color: #6366f1;
         background: white;
-        box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+        box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.08);
       }
 
       &::placeholder {
-        color: #94a3b8;
+        color: #9ca3af;
       }
     }
 
     .search-icon {
       position: absolute;
-      left: 12px;
+      left: 14px;
       top: 50%;
       transform: translateY(-50%);
-      color: #64748b;
-      width: 16px;
-      height: 16px;
+      color: #6b7280;
+      width: 18px;
+      height: 18px;
     }
   `;
 
@@ -187,23 +202,25 @@ const UserMenuContainer = styled.div`
 const UserMenuButton = styled.button`
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 8px 16px;
+    gap: 10px;
+    padding: 6px 12px;
     background: white;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
+    border: 1.5px solid #e5e7eb;
+    border-radius: 12px;
     cursor: pointer;
-    transition: all 0.2s;
+    transition: all 0.2s ease;
 
     &:hover {
-      border-color: #3b82f6;
-      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+      border-color: #6366f1;
+      background: #f9fafb;
+      transform: translateY(-1px);
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.06);
     }
 
     .avatar {
-      width: 32px;
-      height: 32px;
-      background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+      width: 36px;
+      height: 36px;
+      background: linear-gradient(135deg, #6366f1, #4f46e5);
       border-radius: 50%;
       display: flex;
       align-items: center;
@@ -211,28 +228,29 @@ const UserMenuButton = styled.button`
       color: white;
       font-weight: 600;
       font-size: 14px;
+      box-shadow: 0 2px 6px rgba(99, 102, 241, 0.2);
     }
 
     .user-info {
       text-align: left;
 
       .name {
-        color: #1e293b;
+        color: #111827;
         font-size: 14px;
         font-weight: 600;
         margin: 0;
       }
 
       .role {
-        color: #64748b;
+        color: #6b7280;
         font-size: 12px;
         margin: 0;
       }
     }
 
     .chevron {
-      color: #64748b;
-      transition: transform 0.2s;
+      color: #9ca3af;
+      transition: transform 0.2s ease;
       transform: ${props => props.isOpen ? 'rotate(180deg)' : 'rotate(0deg)'};
     }
   `;
@@ -241,37 +259,36 @@ const UserDropdown = styled.div`
     position: absolute;
     top: 100%;
     right: 0;
-    margin-top: 8px;
+    margin-top: 10px;
     background: white;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
-    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
+    border: 1.5px solid #e5e7eb;
+    border-radius: 14px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
     overflow: hidden;
     z-index: 1000;
-    min-width: 200px;
+    min-width: 220px;
 
     .dropdown-item {
       display: flex;
       align-items: center;
       gap: 12px;
-      padding: 12px 16px;
-      color: #374151;
+      padding: 14px 18px;
+      color: #111827;
       font-size: 14px;
       font-weight: 500;
       cursor: pointer;
-      transition: all 0.2s;
+      transition: all 0.2s ease;
       border: none;
       background: none;
       width: 100%;
       text-align: left;
 
       &:hover {
-        background: #f8fafc;
+        background: #f3f4f6;
       }
 
       &.logout {
-        color: #dc2626;
-        border-top: 1px solid #f1f5f9;
+        color: #ef4444;
 
         &:hover {
           background: #fef2f2;
@@ -279,8 +296,8 @@ const UserDropdown = styled.div`
       }
 
       .icon {
-        width: 16px;
-        height: 16px;
+        width: 18px;
+        height: 18px;
       }
     }
   `;
@@ -1109,18 +1126,29 @@ const AlertBanner = styled.div`
   // Enhanced Mount Space Card with Modern Visualizations
   const MountSpaceCard = ({ mountSpace }) => {
     // Debug logging
-    console.log('MountSpaceCard received data:', mountSpace);
-    
+    console.log('🔍 MountSpaceCard received data:', mountSpace);
+    console.log('🔍 Data type:', typeof mountSpace);
+    console.log('🔍 Data keys:', mountSpace ? Object.keys(mountSpace) : 'null');
+
     // Handle different possible data structures
     let filesystemData = null;
     if (mountSpace?.all_filesystems) {
+      console.log('✅ Found all_filesystems:', mountSpace.all_filesystems);
       filesystemData = mountSpace.all_filesystems;
     } else if (mountSpace?.data) {
+      console.log('✅ Found data:', mountSpace.data);
       filesystemData = mountSpace.data;
     } else if (Array.isArray(mountSpace)) {
+      console.log('✅ mountSpace is array:', mountSpace);
       filesystemData = mountSpace;
+    } else {
+      console.log('❌ No filesystem data found in structure');
+      console.log('Available keys:', mountSpace ? Object.keys(mountSpace) : 'none');
     }
-    
+
+    console.log('📊 Final filesystemData:', filesystemData);
+    console.log('📊 filesystemData length:', filesystemData?.length);
+
     if (!mountSpace || mountSpace.error || !filesystemData || filesystemData.length === 0) {
       return (
         <div style={{ 
@@ -1141,13 +1169,160 @@ const AlertBanner = styled.div`
           <div style={{ textAlign: 'center', color: '#64748b', fontSize: '13px', padding: '20px 0' }}>
             {mountSpace?.error ? (
               <div>
-                <div style={{ color: '#dc2626', marginBottom: '8px' }}>
+                <div style={{ color: '#dc2626', marginBottom: '12px', fontWeight: '600', fontSize: '14px' }}>
                   ⚠️ {mountSpace.error}
                 </div>
-                {mountSpace.error.includes('paramiko') && (
-                  <div style={{ 
-                    fontSize: '12px', 
-                    color: '#1f2937', 
+
+                {/* Show additional details if available */}
+                {mountSpace.details && (
+                  <div style={{
+                    fontSize: '11px',
+                    color: '#64748b',
+                    background: '#f8fafc',
+                    padding: '8px 12px',
+                    borderRadius: '6px',
+                    marginBottom: '12px',
+                    textAlign: 'left',
+                    border: '1px solid #e2e8f0'
+                  }}>
+                    <strong>Details:</strong> {mountSpace.details}
+                  </div>
+                )}
+
+                {/* SSH Configuration Missing */}
+                {mountSpace.error.includes('SSH connection details not configured') && (
+                  <div style={{
+                    fontSize: '12px',
+                    color: '#1f2937',
+                    background: '#fef3c7',
+                    padding: '14px',
+                    borderRadius: '8px',
+                    border: '1px solid #f59e0b',
+                    textAlign: 'left',
+                    marginTop: '12px'
+                  }}>
+                    <div style={{ fontWeight: '700', marginBottom: '10px', color: '#92400e', fontSize: '13px' }}>
+                      🔧 Configuration Required
+                    </div>
+                    <div style={{ fontSize: '11px', lineHeight: '1.6', marginBottom: '10px', color: '#451a03' }}>
+                      To enable filesystem and inode monitoring, please configure the following SSH connection details for this database:
+                    </div>
+                    <div style={{
+                      background: '#fffbeb',
+                      padding: '10px',
+                      borderRadius: '6px',
+                      fontSize: '11px',
+                      lineHeight: '1.8',
+                      fontFamily: 'monospace',
+                      border: '1px solid #fde68a'
+                    }}>
+                      <div><strong>• Application Hostname:</strong> Server IP or hostname</div>
+                      <div><strong>• OS Username:</strong> Linux/Unix user with access</div>
+                      <div><strong>• OS Password:</strong> Password for OS user</div>
+                      <div><strong>• SSH Port:</strong> Default is 22 (optional)</div>
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#78716c', marginTop: '10px', fontStyle: 'italic' }}>
+                      💡 Contact your administrator to update these fields in the database configuration.
+                    </div>
+                  </div>
+                )}
+
+                {/* SSH Authentication Error */}
+                {mountSpace.error.includes('SSH authentication failed') && (
+                  <div style={{
+                    fontSize: '12px',
+                    color: '#1f2937',
+                    background: '#fee2e2',
+                    padding: '14px',
+                    borderRadius: '8px',
+                    border: '1px solid #fca5a5',
+                    textAlign: 'left',
+                    marginTop: '12px'
+                  }}>
+                    <div style={{ fontWeight: '700', marginBottom: '8px', color: '#991b1b', fontSize: '13px' }}>
+                      🔐 Authentication Failed
+                    </div>
+                    <div style={{ fontSize: '11px', lineHeight: '1.6', color: '#450a0a' }}>
+                      The SSH credentials are incorrect. Please verify:
+                    </div>
+                    <ul style={{ fontSize: '11px', lineHeight: '1.6', color: '#450a0a', margin: '8px 0', paddingLeft: '20px' }}>
+                      <li>OS Username is correct</li>
+                      <li>OS Password is correct</li>
+                      <li>User has SSH access to the server</li>
+                    </ul>
+                  </div>
+                )}
+
+                {/* SSH Connection Error */}
+                {mountSpace.error.includes('SSH connection failed') && !mountSpace.error.includes('authentication') && (
+                  <div style={{
+                    fontSize: '12px',
+                    color: '#1f2937',
+                    background: '#fee2e2',
+                    padding: '14px',
+                    borderRadius: '8px',
+                    border: '1px solid #fca5a5',
+                    textAlign: 'left',
+                    marginTop: '12px'
+                  }}>
+                    <div style={{ fontWeight: '700', marginBottom: '8px', color: '#991b1b', fontSize: '13px' }}>
+                      🌐 Connection Failed
+                    </div>
+                    <div style={{ fontSize: '11px', lineHeight: '1.6', color: '#450a0a' }}>
+                      Cannot establish SSH connection to the server. Please check:
+                    </div>
+                    <ul style={{ fontSize: '11px', lineHeight: '1.6', color: '#450a0a', margin: '8px 0', paddingLeft: '20px' }}>
+                      <li>Application hostname is correct and reachable</li>
+                      <li>SSH port is correct (default: 22)</li>
+                      <li>Server firewall allows SSH connections</li>
+                      <li>SSH service is running on the server</li>
+                    </ul>
+                  </div>
+                )}
+
+                {/* Timeout Error */}
+                {(mountSpace.error.includes('timeout') || mountSpace.details?.includes('timeout')) && (
+                  <div style={{
+                    fontSize: '12px',
+                    color: '#1f2937',
+                    background: '#fef3c7',
+                    padding: '14px',
+                    borderRadius: '8px',
+                    border: '1px solid #f59e0b',
+                    textAlign: 'left',
+                    marginTop: '12px'
+                  }}>
+                    <div style={{ fontWeight: '700', marginBottom: '8px', color: '#92400e', fontSize: '13px' }}>
+                      ⏱️ Connection Timeout
+                    </div>
+                    <div style={{ fontSize: '11px', lineHeight: '1.6', color: '#451a03', marginBottom: '10px' }}>
+                      The SSH connection is taking too long to respond. This could be due to:
+                    </div>
+                    <ul style={{ fontSize: '11px', lineHeight: '1.6', color: '#451a03', margin: '8px 0', paddingLeft: '20px' }}>
+                      <li>Slow network connection to the server</li>
+                      <li>Server is under heavy load</li>
+                      <li>Firewall rules causing delays</li>
+                      <li>Large filesystem output taking time to process</li>
+                    </ul>
+                    <div style={{
+                      background: '#fffbeb',
+                      padding: '8px 10px',
+                      borderRadius: '6px',
+                      marginTop: '10px',
+                      fontSize: '10px',
+                      color: '#78716c',
+                      border: '1px solid #fde68a'
+                    }}>
+                      💡 <strong>Tip:</strong> The timeout has been increased to 25 seconds. Try refreshing after a moment. If the issue persists, check your network connection to the server.
+                    </div>
+                  </div>
+                )}
+
+                {/* Paramiko Error */}
+                {(mountSpace.error.includes('paramiko') || mountSpace.error.includes('SSH library')) && (
+                  <div style={{
+                    fontSize: '12px',
+                    color: '#1f2937',
                     background: '#fef3c7',
                     padding: '12px',
                     borderRadius: '6px',
@@ -1170,8 +1345,30 @@ const AlertBanner = styled.div`
             )}
           </div>
           {/* Debug info */}
-          <div style={{ fontSize: '10px', color: '#9ca3af', textAlign: 'center', marginTop: '8px' }}>
-            Debug: {mountSpace ? 'Data received but no filesystems found' : 'No mount space data'}
+          <div style={{
+            fontSize: '10px',
+            color: '#9ca3af',
+            textAlign: 'left',
+            marginTop: '12px',
+            padding: '10px',
+            background: '#f9fafb',
+            borderRadius: '6px',
+            border: '1px solid #e5e7eb',
+            fontFamily: 'monospace'
+          }}>
+            <div style={{ fontWeight: '600', marginBottom: '6px', color: '#6b7280' }}>🔍 Debug Information:</div>
+            <div>Status: {mountSpace ? 'Data received but no filesystems found' : 'No mount space data'}</div>
+            {mountSpace && (
+              <>
+                <div>Has Error: {mountSpace.error ? 'Yes' : 'No'}</div>
+                <div>Data Keys: {Object.keys(mountSpace).join(', ')}</div>
+                <div>all_filesystems: {mountSpace.all_filesystems ? `Array(${mountSpace.all_filesystems?.length})` : 'undefined'}</div>
+                <div>oracle_filesystems: {mountSpace.oracle_filesystems ? `Array(${mountSpace.oracle_filesystems?.length})` : 'undefined'}</div>
+                <div style={{ marginTop: '6px', fontSize: '9px', color: '#9ca3af' }}>
+                  Check browser console (F12) for full data structure
+                </div>
+              </>
+            )}
           </div>
         </div>
       );
@@ -1190,12 +1387,24 @@ const AlertBanner = styled.div`
           usageStr = usageStr.replace('%', '');
         }
         const usagePercent = parseInt(usageStr) || 0;
-        
+
+        // Handle inode percentage
+        let inodeUsageStr = fs.inodes_used_percent || '0';
+        if (typeof inodeUsageStr === 'string') {
+          inodeUsageStr = inodeUsageStr.replace('%', '');
+        }
+        const inodeUsagePercent = parseInt(inodeUsageStr) || 0;
+
         return {
           mountPoint: fs.mount_point || fs['Mounted on'] || fs.mountPoint || 'Unknown',
           usagePercent: usagePercent,
           available: fs.available || fs.Avail || fs.free || 'N/A',
-          filesystem: fs.filesystem || fs.Filesystem || 'Unknown'
+          filesystem: fs.filesystem || fs.Filesystem || 'Unknown',
+          // Inode information
+          inodesTotal: fs.inodes_total || 'N/A',
+          inodesUsed: fs.inodes_used || 'N/A',
+          inodesAvailable: fs.inodes_available || 'N/A',
+          inodeUsagePercent: inodeUsagePercent
         };
       })
       .sort((a, b) => b.usagePercent - a.usagePercent);
@@ -1289,12 +1498,12 @@ const AlertBanner = styled.div`
     };
 
     return (
-      <div style={{ 
-        background: '#fff', 
-        borderRadius: '12px', 
-        border: '1px solid #e2e8f0', 
+      <div style={{
+        background: '#fff',
+        borderRadius: '12px',
+        border: '1px solid #e2e8f0',
         padding: '16px',
-        height: '400px',
+        height: '550px',
         boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
         width: '91%',
         boxSizing: 'border-box',
@@ -1304,10 +1513,10 @@ const AlertBanner = styled.div`
         {/* Header with summary */}
         <div style={{ marginBottom: '12px', flexShrink: 0 }}>
           <h3 style={{ margin: '0 0 4px 0', color: '#1e293b', fontSize: '16px', fontWeight: '700' }}>
-            Filesystem Usage
+            Filesystem Usage (Disk & Inode)
           </h3>
           <div style={{ fontSize: '11px', color: '#64748b' }}>
-            {allFilesystems.filter(fs => fs.usagePercent >= 80).length} critical, {allFilesystems.length} total
+            {allFilesystems.filter(fs => fs.usagePercent >= 80 || fs.inodeUsagePercent >= 80).length} critical, {allFilesystems.length} total mounts
           </div>
         </div>
         
@@ -1322,82 +1531,162 @@ const AlertBanner = styled.div`
           paddingRight: '4px'
         }}>
           {allFilesystems.map((fs, index) => (
-            <div key={index} style={{ 
-              display: 'flex', 
-              alignItems: 'center', 
+            <div key={index} style={{
+              display: 'flex',
+              flexDirection: 'column',
               gap: '8px',
-              padding: '6px 8px',
-              borderRadius: '6px',
-              background: fs.usagePercent >= 80 ? '#fef2f2' : '#f8fafc',
-              border: `1px solid ${fs.usagePercent >= 80 ? '#fecaca' : '#f1f5f9'}`,
+              padding: '8px 10px',
+              borderRadius: '8px',
+              background: (fs.usagePercent >= 80 || fs.inodeUsagePercent >= 80) ? '#fef2f2' : '#f8fafc',
+              border: `1px solid ${(fs.usagePercent >= 80 || fs.inodeUsagePercent >= 80) ? '#fecaca' : '#f1f5f9'}`,
               transition: 'all 0.2s ease'
             }}>
-              {/* Progress Ring */}
-              <MiniProgressRing percentage={fs.usagePercent} size={32} />
-              
-              {/* Filesystem Info */}
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ 
-                  display: 'flex', 
-                  justifyContent: 'space-between', 
-                  alignItems: 'center',
-                  marginBottom: '2px'
-                }}>
-                  <span style={{ 
-                    fontSize: '12px', 
-                    fontWeight: '600', 
-                    color: '#1f2937',
+              {/* Header Row */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {/* Mount Point Info */}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: '2px'
+                  }}>
+                    <span style={{
+                      fontSize: '13px',
+                      fontWeight: '600',
+                      color: '#1f2937',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      maxWidth: '70%'
+                    }}>
+                      {getMountDisplayName(fs.mountPoint)}
+                    </span>
+                    <span style={{
+                      fontSize: '10px',
+                      fontWeight: '500',
+                      color: '#6b7280',
+                      background: '#f3f4f6',
+                      padding: '2px 6px',
+                      borderRadius: '4px'
+                    }}>
+                      {getFilesystemType(fs.filesystem)}
+                    </span>
+                  </div>
+
+                  <div style={{
+                    fontSize: '10px',
+                    color: '#6b7280',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    maxWidth: '70%'
+                    whiteSpace: 'nowrap'
                   }}>
-                    {getMountDisplayName(fs.mountPoint)}
-                  </span>
-                  <span style={{ 
-                    fontSize: '10px', 
-                    fontWeight: '500',
-                    color: '#6b7280',
-                    background: '#f3f4f6',
-                    padding: '2px 6px',
-                    borderRadius: '4px'
+                    {fs.mountPoint}
+                  </div>
+                </div>
+
+                {/* Warning Indicator */}
+                {(fs.usagePercent >= 85 || fs.inodeUsagePercent >= 85) && (
+                  <div style={{
+                    fontSize: '16px',
+                    color: '#dc2626',
+                    fontWeight: '600',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '2px'
                   }}>
-                    {getFilesystemType(fs.filesystem)}
-                  </span>
+                    <span>⚠️</span>
+                    <span style={{ fontSize: '8px', color: '#991b1b' }}>
+                      CRITICAL
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Disk Space Row - Horizontally Aligned */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                {/* Disk Space Progress Ring */}
+                <div style={{ flexShrink: 0 }}>
+                  <MiniProgressRing percentage={fs.usagePercent} size={32} />
                 </div>
-                
-                <div style={{ 
-                  fontSize: '10px', 
-                  color: '#6b7280',
-                  marginBottom: '3px',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap'
-                }}>
-                  {fs.mountPoint}
-                </div>
-                
-                <div style={{ 
-                  fontSize: '10px', 
-                  color: '#059669',
-                  fontWeight: '500',
+
+                {/* Disk Space Details */}
+                <div style={{
+                  flex: 1,
                   display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px'
+                  flexDirection: 'column',
+                  gap: '4px',
+                  padding: '6px 8px',
+                  background: '#ffffff',
+                  borderRadius: '6px',
+                  border: '1px solid #e2e8f0'
                 }}>
-                  <span>🟢</span>
-                  <span>{fs.available} free</span>
+                  <div style={{
+                    fontSize: '9px',
+                    fontWeight: '600',
+                    color: '#475569',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.5px'
+                  }}>
+                    💾 Disk Space
+                  </div>
+                  <div style={{
+                    fontSize: '10px',
+                    color: '#059669',
+                    fontWeight: '500',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px'
+                  }}>
+                    <span style={{ fontSize: '11px' }}>✓</span>
+                    <span>{fs.available} available</span>
+                  </div>
                 </div>
               </div>
-              
-              {/* Usage indicator */}
-              {fs.usagePercent >= 85 && (
-                <div style={{
-                  fontSize: '12px',
-                  color: '#dc2626',
-                  fontWeight: '600'
-                }}>
-                  ⚠️
+
+              {/* Inode Row - Horizontally Aligned */}
+              {fs.inodesTotal !== 'N/A' && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  {/* Inode Progress Ring */}
+                  <div style={{ flexShrink: 0 }}>
+                    <MiniProgressRing percentage={fs.inodeUsagePercent} size={32} />
+                  </div>
+
+                  {/* Inode Details */}
+                  <div style={{
+                    flex: 1,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                    padding: '6px 8px',
+                    background: '#ffffff',
+                    borderRadius: '6px',
+                    border: '1px solid #e2e8f0'
+                  }}>
+                    <div style={{
+                      fontSize: '9px',
+                      fontWeight: '600',
+                      color: '#475569',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.5px'
+                    }}>
+                      📊 Inode Usage
+                    </div>
+                    <div style={{
+                      fontSize: '10px',
+                      color: fs.inodeUsagePercent >= 80 ? '#dc2626' : '#059669',
+                      fontWeight: '500',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px'
+                    }}>
+                      <span style={{ fontSize: '11px' }}>
+                        {fs.inodeUsagePercent >= 80 ? '⚠' : '✓'}
+                      </span>
+                      <span>{fs.inodesAvailable} free of {fs.inodesTotal}</span>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -1409,7 +1698,7 @@ const AlertBanner = styled.div`
   };
 
   // Tablespace Details Modal Component
-  const TablespaceDetailsModal = ({ tablespace, onClose }) => {
+  const TablespaceDetailsModal = ({ tablespace, onClose, connectedDatabase }) => {
     const [activeTab, setActiveTab] = useState('overview');
     const [showAddDatafile, setShowAddDatafile] = useState(false);
     const [suggestedDatafileName, setSuggestedDatafileName] = useState('');
@@ -1419,56 +1708,119 @@ const AlertBanner = styled.div`
     const [realDatafiles, setRealDatafiles] = useState([]);
     const [loadingDatafiles, setLoadingDatafiles] = useState(false);
     const [datafilesError, setDatafilesError] = useState(null);
+    const [fragmentationData, setFragmentationData] = useState(null);
+    const [loadingFragmentation, setLoadingFragmentation] = useState(false);
+    const [fragmentationError, setFragmentationError] = useState(null);
 
     // Fetch real datafiles from Oracle database
     const fetchRealDatafiles = useCallback(async () => {
       setLoadingDatafiles(true);
       setDatafilesError(null);
-      
+
+      console.log('🔍 Fetching datafiles for tablespace:', tablespace.tablespace_name);
+      console.log('🔍 Using database ID:', connectedDatabase);
+
       try {
-        // Try multiple possible API endpoints for executing queries
-        let response;
-        try {
-          response = await api.post('/api/monitoring/execute-query/', {
-            query: `select file_name, bytes/1024/1024 as "MB" from dba_data_files where tablespace_name = '${tablespace.tablespace_name.toUpperCase()}' order by file_name`,
-            tablespace_name: tablespace.tablespace_name.toUpperCase()
-          });
-        } catch (firstError) {
-          // Try alternative endpoint
-          response = await api.get(`/api/monitoring/tablespace-datafiles/${tablespace.tablespace_name.toUpperCase()}/`);
-        }
+        // Use the correct monitoring endpoint with database_id as query parameter
+        const response = await api.get(`/api/monitoring/tablespace-datafiles/${tablespace.tablespace_name.toUpperCase()}/`, {
+          params: {
+            database_id: connectedDatabase
+          },
+          timeout: 30000  // Increase timeout to 30 seconds for slower queries
+        });
+        console.log('✅ Datafiles API response:', response.data);
         
-        if (response.data) {
-          let datafiles = [];
-          
-          // Handle different response formats
-          if (response.data.results && Array.isArray(response.data.results)) {
-            datafiles = response.data.results;
-          } else if (response.data.datafiles && Array.isArray(response.data.datafiles)) {
-            datafiles = response.data.datafiles;
-          } else if (Array.isArray(response.data)) {
-            datafiles = response.data;
-          } else {
-            throw new Error('Unexpected response format');
-          }
-          
-          console.log('Fetched datafiles:', datafiles); // Debug log
-          setRealDatafiles(datafiles);
+        if (response.data && response.data.success) {
+          const datafiles = response.data.datafiles || [];
+          console.log('📁 Parsed datafiles:', datafiles);
+
+          // Transform the datafiles to ensure consistent format
+          const formattedDatafiles = datafiles.map(df => ({
+            FILE_NAME: df.FILE_NAME || df.file_name,
+            MB: df.SIZE_MB || df.size_mb || 0,
+            SIZE_GB: df.SIZE_GB || df.size_gb || 0,
+            STATUS: df.STATUS || df.status,
+            AUTOEXTENSIBLE: df.AUTOEXTENSIBLE || df.autoextensible,
+            MAX_SIZE_MB: df.MAX_SIZE_MB || df.max_size_mb || 0,
+            FILE_ID: df.FILE_ID || df.file_id
+          }));
+
+          console.log('✅ Total datafiles loaded:', formattedDatafiles.length);
+          setRealDatafiles(formattedDatafiles);
         } else {
-          throw new Error('No datafile data received');
+          throw new Error(response.data?.error || 'No datafile data received');
         }
       } catch (error) {
-        console.error('Failed to fetch datafiles:', error);
-        setDatafilesError(`Failed to fetch datafile information: ${error.message}`);
-        // Fallback to mock data
-        setRealDatafiles([{
-          FILE_NAME: `/oradata/${tablespace.tablespace_name.toLowerCase()}01.dbf`,
-          MB: 100
-        }]);
+        console.error('❌ Failed to fetch datafiles:', error);
+        console.error('Error details:', error.response?.data || error.message);
+
+        let errorMessage = 'Failed to fetch datafile information';
+        if (error.code === 'ECONNABORTED' || error.message?.includes('timeout')) {
+          errorMessage = 'Request timed out. The database query is taking too long (>30s). Try again or check database performance.';
+        } else if (error.response?.status === 400) {
+          errorMessage = `Bad request: ${error.response?.data?.error || 'Invalid parameters'}`;
+        } else if (error.response?.status === 500) {
+          errorMessage = `Server error: ${error.response?.data?.error || 'Database connection failed'}`;
+        } else {
+          errorMessage = `${errorMessage}: ${error.message}`;
+        }
+
+        setDatafilesError(errorMessage);
+        // Don't set mock data on error, keep empty to show proper error message
+        setRealDatafiles([]);
       } finally {
         setLoadingDatafiles(false);
       }
-    }, [tablespace.tablespace_name]);
+    }, [tablespace.tablespace_name, connectedDatabase]);
+
+    // Fetch real fragmentation data from Oracle database
+    const fetchFragmentationData = useCallback(async () => {
+      setLoadingFragmentation(true);
+      setFragmentationError(null);
+
+      console.log('📊 Fetching fragmentation data for tablespace:', tablespace.tablespace_name);
+
+      try {
+        const response = await api.get(`/api/monitoring/tablespace-fragmentation/${tablespace.tablespace_name.toUpperCase()}/`, {
+          params: {
+            database_id: connectedDatabase
+          },
+          timeout: 0  // No timeout - wait as long as needed for large tablespaces
+        });
+        console.log('✅ Fragmentation API response:', response.data);
+
+        if (response.data && response.data.success) {
+          const fragData = response.data.fragmentation;
+          console.log('📊 Fragmentation data:', fragData);
+          setFragmentationData(fragData);
+        } else {
+          throw new Error(response.data?.error || 'No fragmentation data received');
+        }
+      } catch (error) {
+        console.error('❌ Failed to fetch fragmentation data:', error);
+        console.error('Error details:', {
+          status: error.response?.status,
+          statusText: error.response?.statusText,
+          data: error.response?.data,
+          message: error.message
+        });
+
+        let errorMessage = 'Failed to fetch fragmentation data';
+        if (error.response?.status === 404) {
+          errorMessage = 'Fragmentation endpoint not found (404). Server may need restart.';
+        } else if (error.response?.status === 500) {
+          errorMessage = `Server error: ${error.response?.data?.error || 'Database query failed'}`;
+        } else {
+          errorMessage = error.response?.data?.error || error.message || 'Failed to fetch fragmentation data';
+        }
+
+        setFragmentationError(errorMessage);
+        // Don't set data on error, keep it null to show error message
+        setFragmentationData(null);
+      } finally {
+        setLoadingFragmentation(false);
+      }
+    }, [tablespace.tablespace_name, connectedDatabase]);
 
     // Generate intelligent datafile name suggestion based on real data
     const generateDatafileName = useCallback(() => {
@@ -1590,23 +1942,14 @@ const AlertBanner = styled.div`
     // Fetch datafiles when modal opens
     useEffect(() => {
       fetchRealDatafiles();
-    }, [fetchRealDatafiles]);
+      fetchFragmentationData();
+    }, [fetchRealDatafiles, fetchFragmentationData]);
 
     useEffect(() => {
       if (showAddDatafile && realDatafiles.length > 0) {
         setSuggestedDatafileName(generateDatafileName());
       }
     }, [showAddDatafile, generateDatafileName, realDatafiles]);
-
-    // Mock fragmentation data (in real app, fetch from API)
-    const fragmentationData = {
-      totalExtents: 245,
-      freeExtents: 12,
-      largestFreeExtent: '50MB',
-      fragmentationPercentage: 4.9,
-      avgExtentSize: '8MB',
-      uniformSize: true
-    };
 
     const handleAddDatafile = async () => {
       setIsAdding(true);
@@ -1774,51 +2117,118 @@ const AlertBanner = styled.div`
 
           {/* Fragmentation Details */}
           <div style={{ marginBottom: '24px' }}>
-            <h3 style={{ 
-              fontSize: '16px', 
-              fontWeight: '600', 
-              color: '#1f2937', 
-              marginBottom: '12px' 
+            <h3 style={{
+              fontSize: '16px',
+              fontWeight: '600',
+              color: '#1f2937',
+              marginBottom: '12px'
             }}>
               Fragmentation Analysis
             </h3>
-            <div style={{ 
-              background: '#f9fafb', 
-              padding: '16px', 
-              borderRadius: '8px', 
-              border: '1px solid #e5e7eb' 
+            <div style={{
+              background: '#f9fafb',
+              padding: '16px',
+              borderRadius: '8px',
+              border: '1px solid #e5e7eb'
             }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px' }}>
-                <div>
-                  <div style={{ fontSize: '11px', color: '#6b7280' }}>Total Extents</div>
-                  <div style={{ fontSize: '14px', fontWeight: '600', color: '#1f2937' }}>
-                    {fragmentationData.totalExtents}
+              {loadingFragmentation ? (
+                <div style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '40px 20px',
+                  gap: '16px'
+                }}>
+                  {/* Modern 3-dot pulse loader */}
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <div style={{
+                      width: '12px',
+                      height: '12px',
+                      borderRadius: '50%',
+                      backgroundColor: '#3b82f6',
+                      animation: 'pulse-dot 1.4s ease-in-out infinite',
+                      animationDelay: '0s'
+                    }}></div>
+                    <div style={{
+                      width: '12px',
+                      height: '12px',
+                      borderRadius: '50%',
+                      backgroundColor: '#3b82f6',
+                      animation: 'pulse-dot 1.4s ease-in-out infinite',
+                      animationDelay: '0.2s'
+                    }}></div>
+                    <div style={{
+                      width: '12px',
+                      height: '12px',
+                      borderRadius: '50%',
+                      backgroundColor: '#3b82f6',
+                      animation: 'pulse-dot 1.4s ease-in-out infinite',
+                      animationDelay: '0.4s'
+                    }}></div>
                   </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11px', color: '#6b7280' }}>Free Extents</div>
-                  <div style={{ fontSize: '14px', fontWeight: '600', color: '#1f2937' }}>
-                    {fragmentationData.freeExtents}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11px', color: '#6b7280' }}>Largest Free</div>
-                  <div style={{ fontSize: '14px', fontWeight: '600', color: '#1f2937' }}>
-                    {fragmentationData.largestFreeExtent}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11px', color: '#6b7280' }}>Fragmentation</div>
-                  <div style={{ 
-                    fontSize: '14px', 
-                    fontWeight: '600', 
-                    color: fragmentationData.fragmentationPercentage > 10 ? '#ef4444' : 
-                           fragmentationData.fragmentationPercentage > 5 ? '#f59e0b' : '#10b981'
+                  <div style={{
+                    fontSize: '14px',
+                    fontWeight: '600',
+                    color: '#1f2937',
+                    letterSpacing: '0.025em'
                   }}>
-                    {fragmentationData.fragmentationPercentage}%
+                    Analyzing Fragmentation
+                  </div>
+                  <style>{`
+                    @keyframes pulse-dot {
+                      0%, 100% {
+                        transform: scale(0.8);
+                        opacity: 0.5;
+                      }
+                      50% {
+                        transform: scale(1.2);
+                        opacity: 1;
+                      }
+                    }
+                  `}</style>
+                </div>
+              ) : fragmentationError ? (
+                <div style={{ textAlign: 'center', padding: '20px', color: '#ef4444' }}>
+                  ⚠️ {fragmentationError}
+                </div>
+              ) : fragmentationData ? (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px' }}>
+                  <div>
+                    <div style={{ fontSize: '11px', color: '#6b7280' }}>Free Extents</div>
+                    <div style={{ fontSize: '14px', fontWeight: '600', color: '#1f2937' }}>
+                      {fragmentationData.freeExtents}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '11px', color: '#6b7280' }}>Max Free Space</div>
+                    <div style={{ fontSize: '14px', fontWeight: '600', color: '#1f2937' }}>
+                      {fragmentationData.maxFreeMB?.toFixed(2)} MB
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '11px', color: '#6b7280' }}>Min Free Space</div>
+                    <div style={{ fontSize: '14px', fontWeight: '600', color: '#1f2937' }}>
+                      {fragmentationData.minFreeMB?.toFixed(2)} MB
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '11px', color: '#6b7280' }}>Status</div>
+                    <div style={{
+                      fontSize: '14px',
+                      fontWeight: '600',
+                      color: fragmentationData.status === 'Highly Fragmented' ? '#ef4444' :
+                             fragmentationData.status === 'Moderately Fragmented' ? '#f59e0b' : '#10b981'
+                    }}>
+                      {fragmentationData.status}
+                    </div>
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div style={{ textAlign: 'center', padding: '20px', color: '#6b7280' }}>
+                  No fragmentation data available
+                </div>
+              )}
             </div>
           </div>
 
@@ -1948,36 +2358,6 @@ const AlertBanner = styled.div`
                 </div>
               </div>
             )}
-
-            {/* Current Datafiles List */}
-            <div style={{ 
-              background: '#f9fafb', 
-              border: '1px solid #e5e7eb', 
-              borderRadius: '8px',
-              overflow: 'hidden'
-            }}>
-              <div style={{ 
-                padding: '12px 16px', 
-                background: '#e5e7eb', 
-                fontSize: '12px', 
-                fontWeight: '600', 
-                color: '#374151' 
-              }}>
-                Current Datafiles ({tablespace.datafile_count || tablespace.datafiles?.length || 1})
-              </div>
-              <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
-                {(tablespace.datafiles || [`/oradata/${tablespace.tablespace_name.toLowerCase()}01.dbf`]).map((datafile, index) => (
-                  <div key={index} style={{ 
-                    padding: '12px 16px', 
-                    borderBottom: index !== ((tablespace.datafile_count || tablespace.datafiles?.length || 1) - 1) ? '1px solid #e5e7eb' : 'none',
-                    fontSize: '12px',
-                    color: '#374151'
-                  }}>
-                    📁 {datafile}
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
             </>
           )}
@@ -2259,37 +2639,13 @@ const AlertBanner = styled.div`
               </div>
             </div>
           )}
-
-          {/* Modal Footer */}
-          <div style={{ 
-            display: 'flex', 
-            justifyContent: 'flex-end', 
-            paddingTop: '16px',
-            borderTop: '1px solid #e5e7eb'
-          }}>
-            <button
-              onClick={onClose}
-              style={{
-                background: '#f3f4f6',
-                color: '#374151',
-                border: '1px solid #d1d5db',
-                padding: '8px 16px',
-                borderRadius: '6px',
-                fontSize: '14px',
-                fontWeight: '500',
-                cursor: 'pointer'
-              }}
-            >
-              Close
-            </button>
-          </div>
         </div>
       </div>
     );
   };
 
   // Modern Tablespace Grid Component
-  const TablespacePieChart = ({ tablespaces }) => {
+  const TablespacePieChart = ({ tablespaces, connectedDatabase }) => {
     const [selectedStatus, setSelectedStatus] = useState(null);
     const [hoveredTablespace, setHoveredTablespace] = useState(null);
     const [selectedTablespace, setSelectedTablespace] = useState(null);
@@ -2360,12 +2716,12 @@ const AlertBanner = styled.div`
     }
 
     return (
-      <div style={{ 
-        background: '#fff', 
-        borderRadius: '12px', 
-        border: '1px solid #e2e8f0', 
+      <div style={{
+        background: '#fff',
+        borderRadius: '12px',
+        border: '1px solid #e2e8f0',
         padding: '16px',
-        height: '400px',
+        height: '550px',
         boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
         display: 'flex',
         flexDirection: 'column',
@@ -2383,120 +2739,143 @@ const AlertBanner = styled.div`
           </div>
         </div>
 
-        {/* Compact Summary Cards */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', marginBottom: '12px' }}>
-          <div style={{
-            background: '#f8fafc', 
-            border: '1px solid #dcfce7', 
-            borderRadius: '6px', 
-            padding: '10px',
-            textAlign: 'center'
-          }}>
+        {/* Clickable Summary Cards */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', marginBottom: '12px' }}>
+          {/* All Card */}
+          <div
+            onClick={() => setSelectedStatus(null)}
+            style={{
+              background: selectedStatus === null ? '#eff6ff' : '#f8fafc',
+              border: selectedStatus === null ? '2px solid #3b82f6' : '1px solid #e2e8f0',
+              borderRadius: '6px',
+              padding: '10px',
+              textAlign: 'center',
+              cursor: 'pointer',
+              transition: 'all 0.2s',
+              transform: selectedStatus === null ? 'scale(1.02)' : 'scale(1)'
+            }}
+            onMouseEnter={(e) => {
+              if (selectedStatus !== null) {
+                e.currentTarget.style.background = '#f1f5f9';
+                e.currentTarget.style.transform = 'scale(1.02)';
+              }
+            }}
+            onMouseLeave={(e) => {
+              if (selectedStatus !== null) {
+                e.currentTarget.style.background = '#f8fafc';
+                e.currentTarget.style.transform = 'scale(1)';
+              }
+            }}
+          >
+            <div style={{ fontSize: '16px', fontWeight: '700', color: selectedStatus === null ? '#3b82f6' : '#64748b', marginBottom: '2px' }}>
+              {processedData.summary.ok + processedData.summary.warning + processedData.summary.critical}
+            </div>
+            <div style={{ fontSize: '10px', color: selectedStatus === null ? '#3b82f6' : '#64748b', fontWeight: '500' }}>
+              All
+            </div>
+          </div>
+
+          {/* Healthy Card */}
+          <div
+            onClick={() => setSelectedStatus('ok')}
+            style={{
+              background: selectedStatus === 'ok' ? '#ecfdf5' : '#f8fafc',
+              border: selectedStatus === 'ok' ? '2px solid #10b981' : '1px solid #dcfce7',
+              borderRadius: '6px',
+              padding: '10px',
+              textAlign: 'center',
+              cursor: 'pointer',
+              transition: 'all 0.2s',
+              transform: selectedStatus === 'ok' ? 'scale(1.02)' : 'scale(1)'
+            }}
+            onMouseEnter={(e) => {
+              if (selectedStatus !== 'ok') {
+                e.currentTarget.style.background = '#f0fdf4';
+                e.currentTarget.style.transform = 'scale(1.02)';
+              }
+            }}
+            onMouseLeave={(e) => {
+              if (selectedStatus !== 'ok') {
+                e.currentTarget.style.background = '#f8fafc';
+                e.currentTarget.style.transform = 'scale(1)';
+              }
+            }}
+          >
             <div style={{ fontSize: '16px', fontWeight: '700', color: statusColors.ok, marginBottom: '2px' }}>
               {processedData.summary.ok}
             </div>
-            <div style={{ fontSize: '10px', color: '#64748b', fontWeight: '500' }}>
+            <div style={{ fontSize: '10px', color: selectedStatus === 'ok' ? statusColors.ok : '#64748b', fontWeight: '500' }}>
               Healthy
             </div>
           </div>
 
-          <div style={{
-            background: '#f8fafc', 
-            border: '1px solid #fef3c7', 
-            borderRadius: '6px', 
-            padding: '10px',
-            textAlign: 'center'
-          }}>
+          {/* Warning Card */}
+          <div
+            onClick={() => setSelectedStatus('warning')}
+            style={{
+              background: selectedStatus === 'warning' ? '#fffbeb' : '#f8fafc',
+              border: selectedStatus === 'warning' ? '2px solid #f59e0b' : '1px solid #fef3c7',
+              borderRadius: '6px',
+              padding: '10px',
+              textAlign: 'center',
+              cursor: 'pointer',
+              transition: 'all 0.2s',
+              transform: selectedStatus === 'warning' ? 'scale(1.02)' : 'scale(1)'
+            }}
+            onMouseEnter={(e) => {
+              if (selectedStatus !== 'warning') {
+                e.currentTarget.style.background = '#fefce8';
+                e.currentTarget.style.transform = 'scale(1.02)';
+              }
+            }}
+            onMouseLeave={(e) => {
+              if (selectedStatus !== 'warning') {
+                e.currentTarget.style.background = '#f8fafc';
+                e.currentTarget.style.transform = 'scale(1)';
+              }
+            }}
+          >
             <div style={{ fontSize: '16px', fontWeight: '700', color: statusColors.warning, marginBottom: '2px' }}>
               {processedData.summary.warning}
             </div>
-            <div style={{ fontSize: '10px', color: '#64748b', fontWeight: '500' }}>
+            <div style={{ fontSize: '10px', color: selectedStatus === 'warning' ? statusColors.warning : '#64748b', fontWeight: '500' }}>
               Warning
             </div>
           </div>
 
-          <div style={{
-            background: '#f8fafc', 
-            border: '1px solid #fecaca', 
-            borderRadius: '6px', 
-            padding: '10px',
-            textAlign: 'center'
-          }}>
+          {/* Critical Card */}
+          <div
+            onClick={() => setSelectedStatus('critical')}
+            style={{
+              background: selectedStatus === 'critical' ? '#fef2f2' : '#f8fafc',
+              border: selectedStatus === 'critical' ? '2px solid #ef4444' : '1px solid #fecaca',
+              borderRadius: '6px',
+              padding: '10px',
+              textAlign: 'center',
+              cursor: 'pointer',
+              transition: 'all 0.2s',
+              transform: selectedStatus === 'critical' ? 'scale(1.02)' : 'scale(1)'
+            }}
+            onMouseEnter={(e) => {
+              if (selectedStatus !== 'critical') {
+                e.currentTarget.style.background = '#fee2e2';
+                e.currentTarget.style.transform = 'scale(1.02)';
+              }
+            }}
+            onMouseLeave={(e) => {
+              if (selectedStatus !== 'critical') {
+                e.currentTarget.style.background = '#f8fafc';
+                e.currentTarget.style.transform = 'scale(1)';
+              }
+            }}
+          >
             <div style={{ fontSize: '16px', fontWeight: '700', color: statusColors.critical, marginBottom: '2px' }}>
               {processedData.summary.critical}
             </div>
-            <div style={{ fontSize: '10px', color: '#64748b', fontWeight: '500' }}>
+            <div style={{ fontSize: '10px', color: selectedStatus === 'critical' ? statusColors.critical : '#64748b', fontWeight: '500' }}>
               Critical
             </div>
           </div>
-        </div>
-
-        {/* Compact Filter Buttons */}
-        <div style={{ display: 'flex', gap: '6px', marginBottom: '12px', flexWrap: 'wrap' }}>
-          <button
-            onClick={() => setSelectedStatus(null)}
-            style={{
-              padding: '4px 10px',
-              borderRadius: '4px',
-              border: selectedStatus === null ? '1px solid #3b82f6' : '1px solid #d1d5db',
-              background: selectedStatus === null ? '#eff6ff' : '#f8fafc',
-              color: selectedStatus === null ? '#3b82f6' : '#64748b',
-              cursor: 'pointer',
-              fontSize: '11px',
-              fontWeight: '500',
-              transition: 'all 0.2s'
-            }}
-          >
-            All
-          </button>
-          <button
-            onClick={() => setSelectedStatus('ok')}
-            style={{
-              padding: '4px 10px',
-              borderRadius: '4px',
-              border: selectedStatus === 'ok' ? '1px solid #10b981' : '1px solid #d1d5db',
-              background: selectedStatus === 'ok' ? '#ecfdf5' : '#f8fafc',
-              color: selectedStatus === 'ok' ? '#10b981' : '#64748b',
-              cursor: 'pointer',
-              fontSize: '11px',
-              fontWeight: '500',
-              transition: 'all 0.2s'
-            }}
-          >
-            Healthy ({processedData.summary.ok})
-          </button>
-          <button
-            onClick={() => setSelectedStatus('warning')}
-            style={{
-              padding: '4px 10px',
-              borderRadius: '4px',
-              border: selectedStatus === 'warning' ? '1px solid #f59e0b' : '1px solid #d1d5db',
-              background: selectedStatus === 'warning' ? '#fffbeb' : '#f8fafc',
-              color: selectedStatus === 'warning' ? '#f59e0b' : '#64748b',
-              cursor: 'pointer',
-              fontSize: '11px',
-              fontWeight: '500',
-              transition: 'all 0.2s'
-            }}
-          >
-            Warning ({processedData.summary.warning})
-          </button>
-          <button
-            onClick={() => setSelectedStatus('critical')}
-            style={{
-              padding: '4px 10px',
-              borderRadius: '4px',
-              border: selectedStatus === 'critical' ? '1px solid #ef4444' : '1px solid #d1d5db',
-              background: selectedStatus === 'critical' ? '#fef2f2' : '#f8fafc',
-              color: selectedStatus === 'critical' ? '#ef4444' : '#64748b',
-              cursor: 'pointer',
-              fontSize: '11px',
-              fontWeight: '500',
-              transition: 'all 0.2s'
-            }}
-          >
-            Critical ({processedData.summary.critical})
-          </button>
         </div>
 
         {/* Modern Table */}
@@ -2621,8 +3000,9 @@ const AlertBanner = styled.div`
 
         {/* Tablespace Details Modal */}
         {showModal && selectedTablespace && (
-          <TablespaceDetailsModal 
+          <TablespaceDetailsModal
             tablespace={selectedTablespace}
+            connectedDatabase={connectedDatabase}
             onClose={() => {
               setShowModal(false);
               setSelectedTablespace(null);
@@ -2639,6 +3019,7 @@ const AlertBanner = styled.div`
     databaseName,
     clientName,
     connectedDatabase,
+    databases,
     blockingSessions,
     blockingLoading,
     blockingError,
@@ -2651,6 +3032,26 @@ const AlertBanner = styled.div`
     const [error, setError] = useState(null);
     const [autoRefresh, setAutoRefresh] = useState(true);
     const [refreshInterval, setRefreshInterval] = useState(30000); // 30 seconds
+    const [countdown, setCountdown] = useState(null);
+    const [isRefreshing, setIsRefreshing] = useState(false);
+
+    // Load cached monitoring data on mount
+    useEffect(() => {
+      if (databaseId) {
+        const cacheKey = `monitoring_data_${databaseId}`;
+        const cachedData = localStorage.getItem(cacheKey);
+        if (cachedData) {
+          try {
+            const parsed = JSON.parse(cachedData);
+            console.log('📦 Loaded cached monitoring data:', parsed);
+            setMonitoringData(parsed);
+            setLoading(false);
+          } catch (err) {
+            console.error('Failed to parse cached monitoring data:', err);
+          }
+        }
+      }
+    }, [databaseId]);
 
     // Fallback function to fetch data from individual endpoints
     const fetchIndividualEndpoints = async (api) => {
@@ -2771,17 +3172,32 @@ const AlertBanner = styled.div`
 
       // Try mount space endpoint (least critical)
       try {
-        const mountResponse = await api.get(`/api/auth/monitoring/mount-space/?database_id=${databaseId}`, { timeout: 10000 });
+        const mountResponse = await api.get(`/api/auth/monitoring/mount-space/?database_id=${databaseId}`, { timeout: 25000 });
+        console.log('📡 Mount space response received:', mountResponse.data);
+
         if (mountResponse.data.success) {
           monitoringData.monitoring_data.mount_space = mountResponse.data.mount_space_data || {};
+          console.log('✅ Mount space data:', monitoringData.monitoring_data.mount_space);
+
+          // Check if data contains an error within it
+          if (monitoringData.monitoring_data.mount_space.error) {
+            console.warn('⚠️ Mount space returned with error:', monitoringData.monitoring_data.mount_space.error);
+            console.log('Error details:', monitoringData.monitoring_data.mount_space.details);
+          }
+
           successCount++;
           successfulEndpoints.push('mount_space');
         } else {
+          console.warn('❌ Mount space endpoint returned success=false');
           failedEndpoints.push('mount_space');
         }
       } catch (err) {
-        console.warn('❌ Mount space endpoint failed:', err.message);
-        monitoringData.monitoring_data.mount_space = { error: 'Mount space data unavailable' };
+        console.error('❌ Mount space endpoint failed with exception:', err);
+        console.error('Error details:', err.response?.data || err.message);
+        monitoringData.monitoring_data.mount_space = {
+          error: 'Mount space data unavailable',
+          details: err.response?.data?.error || err.message
+        };
         failedEndpoints.push('mount_space');
       }
 
@@ -2813,6 +3229,11 @@ const AlertBanner = styled.div`
       }
 
       try {
+        // If we have cached data, show it and set refreshing state instead of loading
+        if (monitoringData) {
+          setIsRefreshing(true);
+        }
+        setCountdown(3);
         setError(null);
         const api = (await import('../services/api.js')).default;
         
@@ -2832,7 +3253,16 @@ const AlertBanner = styled.div`
             return;
           }
           setMonitoringData(fallbackData);
-          
+
+          // Save to cache
+          try {
+            const cacheKey = `monitoring_data_${databaseId}`;
+            localStorage.setItem(cacheKey, JSON.stringify(fallbackData));
+            console.log('💾 Saved fallback monitoring data to cache');
+          } catch (cacheErr) {
+            console.warn('Failed to cache fallback monitoring data:', cacheErr);
+          }
+
           // More user-friendly error message based on success rate
           const successRate = fallbackData.fallback_info?.success_rate || 0;
           const successfulEndpoints = fallbackData.fallback_info?.endpoints_successful || 0;
@@ -2913,19 +3343,36 @@ const AlertBanner = styled.div`
             response.data.monitoring_data = {};
           }
           
-          // If mount space data is missing, try to fetch it separately
-          if (!response.data.monitoring_data.mount_space) {
-            console.log('Mount space data missing, attempting separate fetch...');
+          // Check mount space data from comprehensive endpoint
+          if (response.data.monitoring_data.mount_space) {
+            console.log('📦 Mount space data from comprehensive endpoint:', response.data.monitoring_data.mount_space);
+
+            // Check if it contains an error
+            if (response.data.monitoring_data.mount_space.error) {
+              console.warn('⚠️ Mount space has error:', response.data.monitoring_data.mount_space.error);
+              if (response.data.monitoring_data.mount_space.details) {
+                console.log('Error details:', response.data.monitoring_data.mount_space.details);
+              }
+            }
+          } else {
+            // If mount space data is missing, try to fetch it separately
+            console.log('Mount space data missing from comprehensive endpoint, attempting separate fetch...');
             try {
               const mountResponse = await api.get(`/api/auth/monitoring/mount-space/?database_id=${databaseId}`, {
-                timeout: 15000
+                timeout: 25000
               });
-              if (mountResponse.data.success && mountResponse.data.mount_space) {
-                response.data.monitoring_data.mount_space = mountResponse.data.mount_space;
-                console.log('Mount space data fetched separately:', mountResponse.data.mount_space);
+              if (mountResponse.data.success && mountResponse.data.mount_space_data) {
+                response.data.monitoring_data.mount_space = mountResponse.data.mount_space_data;
+                console.log('✅ Mount space data fetched separately:', mountResponse.data.mount_space_data);
+
+                // Check for errors in the separately fetched data
+                if (response.data.monitoring_data.mount_space.error) {
+                  console.warn('⚠️ Separately fetched mount space has error:', response.data.monitoring_data.mount_space.error);
+                }
               }
             } catch (mountErr) {
-              console.warn('Could not fetch mount space data separately:', mountErr.message);
+              console.error('❌ Could not fetch mount space data separately:', mountErr);
+              console.error('Mount error details:', mountErr.response?.data || mountErr.message);
               
               // If it's a paramiko error, provide helpful message and mock data for testing
               if (mountErr.message && mountErr.message.includes('paramiko')) {
@@ -2988,7 +3435,16 @@ const AlertBanner = styled.div`
           }
           
           setMonitoringData(response.data);
-          
+
+          // Save to cache
+          try {
+            const cacheKey = `monitoring_data_${databaseId}`;
+            localStorage.setItem(cacheKey, JSON.stringify(response.data));
+            console.log('💾 Saved monitoring data to cache');
+          } catch (cacheErr) {
+            console.warn('Failed to cache monitoring data:', cacheErr);
+          }
+
           // Debug mount space data
           if (response.data.monitoring_data?.mount_space) {
             console.log('Mount space data final:', response.data.monitoring_data.mount_space);
@@ -3107,8 +3563,20 @@ const AlertBanner = styled.div`
         }
       } finally {
         setLoading(false);
+        setIsRefreshing(false);
+        setCountdown(null);
       }
     };
+
+    // Countdown timer effect
+    useEffect(() => {
+      if (countdown !== null && countdown > 0) {
+        const timer = setTimeout(() => {
+          setCountdown(countdown - 1);
+        }, 1000);
+        return () => clearTimeout(timer);
+      }
+    }, [countdown]);
 
     // Auto-refresh logic
     useEffect(() => {
@@ -3127,30 +3595,9 @@ const AlertBanner = styled.div`
       }
     }, [databaseId, autoRefresh, refreshInterval]);
 
-    if (loading) {
-      return (
-        <ContentSection>
-          <LoadingState>Loading monitoring data...</LoadingState>
-        </ContentSection>
-      );
-    }
-
-    if (error) {
-      return (
-        <ContentSection>
-          <AlertBanner type="error">{error}</AlertBanner>
-          <div style={{ textAlign: 'center', padding: '20px' }}>
-            <ActionButton onClick={() => { setLoading(true); fetchMonitoringData(); }}>
-              <RotateCw size={16} />
-              Retry
-            </ActionButton>
-          </div>
-        </ContentSection>
-      );
-    }
-
-    const data = monitoringData?.monitoring_data;
-    const dbInfo = monitoringData?.database_info;
+    // Always render the monitoring components, even during initial load
+    const data = monitoringData?.monitoring_data || {};
+    const dbInfo = monitoringData?.database_info || {};
 
     return (
       <ContentSection>
@@ -3188,212 +3635,127 @@ const AlertBanner = styled.div`
           </div>
         </SectionHeader>
 
-        {/* Performance Metrics Cards */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '24px' }}>
-          <div style={{ 
-            background: 'linear-gradient(135deg, #eff6ff, #dbeafe)', 
-            borderRadius: '12px', 
-            padding: '20px', 
-            border: '1px solid #bfdbfe',
-            position: 'relative',
-            overflow: 'hidden'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
-              <div>
-                <p style={{ color: '#1e40af', fontSize: '12px', fontWeight: '600', margin: '0 0 6px 0', textTransform: 'uppercase' }}>CPU Utilization</p>
-                <p style={{ color: '#1e293b', fontSize: '24px', fontWeight: '800', margin: 0, lineHeight: '1' }}>
-                  {data?.performance_metrics?.cpu_metrics?.host_cpu_utilization?.toFixed(1) || '0.0'}%
-                </p>
-              </div>
-              <div style={{ 
-                width: '36px', 
-                height: '36px', 
-                borderRadius: '8px', 
-                background: '#3b82f6',
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center',
-                color: 'white'
-              }}>
-                <Activity size={18} />
-              </div>
-            </div>
-            <div style={{ fontSize: '11px', color: '#1e40af', fontWeight: '600' }}>
-              {data?.performance_metrics?.cpu_metrics?.host_cpu_utilization > 80 ? '🔴 High' :
-               data?.performance_metrics?.cpu_metrics?.host_cpu_utilization > 50 ? '🟡 Moderate' : '🟢 Normal'}
-            </div>
-          </div>
+        {/* Error Banner */}
+        {error && (
+          <AlertBanner type="error">
+            {error}
+            <ActionButton
+              onClick={() => { setLoading(true); fetchMonitoringData(); }}
+              style={{ marginLeft: '12px', padding: '6px 12px', fontSize: '13px' }}
+            >
+              <RotateCw size={14} />
+              Retry
+            </ActionButton>
+          </AlertBanner>
+        )}
 
-          <div style={{ 
-            background: 'linear-gradient(135deg, #ecfdf5, #d1fae5)', 
-            borderRadius: '12px', 
-            padding: '20px', 
-            border: '1px solid #a7f3d0',
-            position: 'relative',
-            overflow: 'hidden'
+        {/* Refreshing Indicator */}
+        {countdown !== null && countdown > 0 && (
+          <div style={{
+            padding: '12px 32px',
+            background: 'linear-gradient(135deg, #dbeafe, #bfdbfe)',
+            border: '1px solid #3b82f6',
+            borderRadius: '8px',
+            margin: '0 0 16px 0',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '12px'
           }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
-              <div>
-                <p style={{ color: '#065f46', fontSize: '12px', fontWeight: '600', margin: '0 0 6px 0', textTransform: 'uppercase' }}>Buffer Hit Ratio</p>
-                <p style={{ color: '#1e293b', fontSize: '24px', fontWeight: '800', margin: 0, lineHeight: '1' }}>
-                  {data?.performance_metrics?.buffer_hit_ratio?.toFixed(1) || '0.0'}%
-                </p>
-              </div>
-              <div style={{ 
-                width: '36px', 
-                height: '36px', 
-                borderRadius: '8px', 
-                background: '#10b981',
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center',
-                color: 'white'
-              }}>
-                <Server size={18} />
-              </div>
-            </div>
-            <div style={{ fontSize: '11px', color: '#065f46', fontWeight: '600' }}>
-              {data?.performance_metrics?.buffer_hit_ratio > 95 ? '🟢 Excellent' : '🟡 Moderate'}
-            </div>
+            <RotateCw size={18} style={{ color: '#1d4ed8', animation: 'spin 1s linear infinite' }} />
+            <span style={{ color: '#1e40af', fontWeight: '600', fontSize: '13px' }}>
+              {countdown !== null && countdown > 0
+                ? `Refreshing data in ${countdown} second${countdown !== 1 ? 's' : ''}...`
+                : 'Refreshing data...'
+              }
+            </span>
           </div>
+        )}
 
-          <div style={{ 
-            background: 'linear-gradient(135deg, #fffbeb, #fef3c7)', 
-            borderRadius: '12px', 
-            padding: '20px', 
-            border: '1px solid #fed7aa',
-            position: 'relative',
-            overflow: 'hidden'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
-              <div>
-                <p style={{ color: '#92400e', fontSize: '12px', fontWeight: '600', margin: '0 0 6px 0', textTransform: 'uppercase' }}>Active Sessions</p>
-                <p style={{ color: '#1e293b', fontSize: '24px', fontWeight: '800', margin: 0, lineHeight: '1' }}>
-                  {data?.performance_metrics?.active_sessions || 0}
-                </p>
-              </div>
-              <div style={{ 
-                width: '36px', 
-                height: '36px', 
-                borderRadius: '8px', 
-                background: '#f59e0b',
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center',
-                color: 'white'
-              }}>
-                <Database size={18} />
-              </div>
-            </div>
-            <div style={{ fontSize: '11px', color: '#92400e', fontWeight: '600' }}>
-              Total: {data?.performance_metrics?.total_sessions || 0}
-            </div>
-          </div>
+        {/* Removed dummy performance metrics cards - replaced with real CPU monitoring below */}
 
-          <div style={{ 
-            background: 'linear-gradient(135deg, #faf5ff, #f3e8ff)', 
-            borderRadius: '12px', 
-            padding: '20px', 
-            border: '1px solid #c4b5fd',
-            position: 'relative',
-            overflow: 'hidden'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
-              <div>
-                <p style={{ color: '#6b21a8', fontSize: '12px', fontWeight: '600', margin: '0 0 6px 0', textTransform: 'uppercase' }}>Response Time</p>
-                <p style={{ color: '#1e293b', fontSize: '24px', fontWeight: '800', margin: 0, lineHeight: '1' }}>
-                  {data?.performance_metrics?.cpu_metrics?.sql_response_time?.toFixed(0) || '0'}ms
-                </p>
-              </div>
-              <div style={{ 
-                width: '36px', 
-                height: '36px', 
-                borderRadius: '8px', 
-                background: '#8b5cf6',
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center',
-                color: 'white'
-              }}>
-                <Activity size={18} />
-              </div>
-            </div>
-            <div style={{ fontSize: '11px', color: '#6b21a8', fontWeight: '600' }}>
-              {data?.performance_metrics?.cpu_metrics?.sql_response_time < 100 ? '🟢 Excellent' :
-               data?.performance_metrics?.cpu_metrics?.sql_response_time < 500 ? '🟡 Good' : '🔴 Needs Attention'}
-            </div>
-          </div>
-        </div>
-
-        {/* Tablespace and Mount Space Side-by-Side Layout */}
+        {/* Tablespace and Mount Space Side-by-Side Layout - Row 1 */}
         <div style={{ display: 'flex', gap: '16px', marginBottom: '24px', width: '100%', alignItems: 'flex-start' }}>
           {/* Tablespace Card - 60% */}
           <div style={{ flex: '0 0 60%', minWidth: 0, marginLeft: '1%' }}>
-            <TablespacePieChart tablespaces={data?.tablespaces} />
+            <TablespacePieChart tablespaces={data?.tablespaces} connectedDatabase={connectedDatabase} />
           </div>
-          
+
           {/* Mount Space Card - 40% */}
           <div style={{ flex: '0 0 40%', minWidth: 0 }}>
             <MountSpaceCard mountSpace={data?.mount_space} />
           </div>
         </div>
 
+        {/* CPU Utilization & Long Running Sessions - Side by Side 50:50 - Row 2 */}
+        <div style={{ display: 'flex', gap: '16px', marginBottom: '24px', width: '100%', alignItems: 'flex-start' }}>
+          {/* CPU Utilization Chart - 50% */}
+          <div style={{ flex: '1', minWidth: 0 }}>
+            <CpuUtilizationChart
+              connectedDatabase={connectedDatabase}
+              databases={databases}
+            />
+          </div>
 
-
-        {/* Long Running Sessions */}
-        {data?.long_running_sessions?.summary?.total_long_running > 0 && (
-          <div style={{ 
-            background: '#fff', 
-            borderRadius: '12px', 
-            border: '1px solid #e2e8f0', 
-            padding: '24px',
-            marginBottom: '24px',
-            boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)'
-          }}>
-            <h3 style={{ margin: '0 0 16px 0', color: '#1e293b', fontSize: '18px', fontWeight: '700' }}>
-              Long Running Sessions ({data.long_running_sessions.summary.total_long_running})
-            </h3>
-            <div style={{ background: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
-              <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
-                {data.long_running_sessions.data.slice(0, 5).map((session, index) => (
-                  <div key={index} style={{ padding: '10px 12px', borderBottom: '1px solid #f1f5f9', fontSize: '13px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                      <div>
-                        <span style={{ fontWeight: '600' }}>SID {session.sid}</span>
-                        <span style={{ marginLeft: '12px', color: '#64748b' }}>{session.username}</span>
+          {/* Long Running Sessions - 50% */}
+          {data?.long_running_sessions?.summary?.total_long_running > 0 && (
+            <div style={{
+              flex: '1',
+              minWidth: 0,
+              background: '#fff',
+              borderRadius: '12px',
+              border: '1px solid #e2e8f0',
+              padding: '24px',
+              boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
+              height: '340px',
+              display: 'flex',
+              flexDirection: 'column'
+            }}>
+              <h3 style={{ margin: '0 0 16px 0', color: '#1e293b', fontSize: '18px', fontWeight: '700' }}>
+                Long Running Sessions ({data.long_running_sessions.summary.total_long_running})
+              </h3>
+              <div style={{ background: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden', flex: '1' }}>
+                <div style={{ maxHeight: '100%', overflowY: 'auto' }}>
+                  {data.long_running_sessions.data.slice(0, 5).map((session, index) => (
+                    <div key={`${session.sid}-${session.serial}-${index}`} style={{ padding: '10px 12px', borderBottom: '1px solid #f1f5f9', fontSize: '13px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                        <div>
+                          <span style={{ fontWeight: '600' }}>SID {session.sid}</span>
+                          <span style={{ marginLeft: '12px', color: '#64748b' }}>{session.username}</span>
+                        </div>
+                        <div style={{
+                          color: session.duration_minutes > 120 ? '#dc2626' : '#f59e0b',
+                          fontWeight: '600',
+                          fontSize: '12px'
+                        }}>
+                          {session.duration_minutes.toFixed(0)}min
+                        </div>
                       </div>
-                      <div style={{ 
-                        color: session.duration_minutes > 120 ? '#dc2626' : '#f59e0b', 
-                        fontWeight: '600',
-                        fontSize: '12px'
-                      }}>
-                        {session.duration_minutes.toFixed(0)}min
+                      <div style={{ fontSize: '11px', color: '#64748b' }}>
+                        {session.program}
                       </div>
+                      {session.sql_text && session.sql_text !== 'No SQL available' && (
+                        <div style={{
+                          fontSize: '11px',
+                          color: '#64748b',
+                          fontFamily: 'monospace',
+                          background: '#f8fafc',
+                          padding: '4px 6px',
+                          borderRadius: '3px',
+                          marginTop: '4px',
+                          maxHeight: '40px',
+                          overflow: 'hidden'
+                        }}>
+                          {session.sql_text.substring(0, 80)}...
+                        </div>
+                      )}
                     </div>
-                    <div style={{ fontSize: '11px', color: '#64748b' }}>
-                      {session.program}
-                    </div>
-                    {session.sql_text && session.sql_text !== 'No SQL available' && (
-                      <div style={{ 
-                        fontSize: '11px', 
-                        color: '#64748b', 
-                        fontFamily: 'monospace', 
-                        background: '#f8fafc', 
-                        padding: '4px 6px', 
-                        borderRadius: '3px',
-                        marginTop: '4px',
-                        maxHeight: '40px',
-                        overflow: 'hidden'
-                      }}>
-                        {session.sql_text.substring(0, 80)}...
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Storage Statistics & Blocking Sessions Row */}
         <div style={{
@@ -4702,6 +5064,7 @@ const DBADashboard = ({ user }) => {
     // Log Files Modal States
     const [showLogFileModal, setShowLogFileModal] = useState(false);
     const [requestId, setRequestId] = useState('');
+
     const [logFileLoading, setLogFileLoading] = useState(false);
     const [logFileProgress, setLogFileProgress] = useState('');
 
@@ -4724,6 +5087,7 @@ const DBADashboard = ({ user }) => {
     const [showPackageModal, setShowPackageModal] = useState(false);
     const [showViewsModal, setShowViewsModal] = useState(false);
     const [showModuleExportModal, setShowModuleExportModal] = useState(false);
+    const [showInactiveSessionModal, setShowInactiveSessionModal] = useState(false);
 
     // Blocking Sessions State
     const [blockingSessions, setBlockingSessions] = useState([]);
@@ -5355,22 +5719,6 @@ Do you want to continue?`
             </div>
           </StatCard>
 
-          <StatCard accent="#10b981">
-            <div className="stat-header">
-              <div className="stat-info">
-                <p className="title">File System</p>
-                <p className="value">Active</p>
-              </div>
-              <div className="icon">
-                <HardDrive size={24} />
-              </div>
-            </div>
-            <div className="stat-trend">
-              <TrendingUp size={12} />
-              Storage operational
-            </div>
-          </StatCard>
-
           <StatCard 
             accent="#f59e0b" 
             clickable={true}
@@ -5530,6 +5878,7 @@ Do you want to continue?`
             databaseName={connectedDb?.db_name}
             clientName={connectedDb?.client_name}
             connectedDatabase={connectedDatabase}
+            databases={databases}
             blockingSessions={blockingSessions}
             blockingLoading={blockingLoading}
             blockingError={blockingError}
@@ -5590,6 +5939,10 @@ Do you want to continue?`
 
     const handleFileExportClick = useCallback(() => {
         setShowModuleExportModal(true);
+    }, []);
+
+    const handleInactiveSessionClick = useCallback(() => {
+        setShowInactiveSessionModal(true);
     }, []);
 
     // Fetch FNDLOAD types from backend
@@ -6741,6 +7094,7 @@ Do you want to continue?`
             position: 'relative',
             backdropFilter: 'blur(10px)'
           }}
+          onClick={handleInactiveSessionClick}
           onMouseEnter={(e) => {
             e.currentTarget.style.transform = 'translateY(-3px)';
             e.currentTarget.style.boxShadow = '0 8px 25px rgba(239, 68, 68, 0.15), 0 4px 10px rgba(0, 0, 0, 0.08)';
@@ -6796,44 +7150,44 @@ Do you want to continue?`
       </ContentSection>
     );
 
-    const renderChatbotContent = () => (
-      <ContentSection>
-        <div
-          style={{
-            //padding: "50px",
-          //   display: "flex",
-          //   flexDirection: "column",
-          //   alignItems: "center",
-          //   gap: "24px",
-          //   maxWidth: "1400px",
-            margin: "0 auto",
-          }}
-        >
-          <div
-            style={{
-              width: "100%",
-              height: "80vh",
-              background: "white",
-              // borderRadius: "16px",
-              // boxShadow:
-              //   "0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.06)",
-              // border: "1px solid rgba(59, 130, 246, 0.08)",
-              // overflow: "hidden",
-              position: "relative",
-            }}
-          >
-            <iframe
-              src="http://127.0.0.1:8002/"              
-              style={{
-                width: "100%",
-                height: "100%",
-                border: "none",
-              }}
-            ></iframe>           
-          </div>
-        </div>
-      </ContentSection>
-    );    
+    // const renderChatbotContent = () => (
+    //   <ContentSection>
+    //     <div
+    //       style={{
+    //         //padding: "50px",
+    //       //   display: "flex",
+    //       //   flexDirection: "column",
+    //       //   alignItems: "center",
+    //       //   gap: "24px",
+    //       //   maxWidth: "1400px",
+    //         margin: "0 auto",
+    //       }}
+    //     >
+    //       <div
+    //         style={{
+    //           width: "100%",
+    //           height: "80vh",
+    //           background: "white",
+    //           // borderRadius: "16px",
+    //           // boxShadow:
+    //           //   "0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.06)",
+    //           // border: "1px solid rgba(59, 130, 246, 0.08)",
+    //           // overflow: "hidden",
+    //           position: "relative",
+    //         }}
+    //       >
+    //         <iframe
+    //           src="http://127.0.0.1:8002/"              
+    //           style={{
+    //             width: "100%",
+    //             height: "100%",
+    //             border: "none",
+    //           }}
+    //         ></iframe>           
+    //       </div>
+    //     </div>
+    //   </ContentSection>
+    // );    
 
     const renderContent = () => {
       switch (activeTab) {
@@ -6845,8 +7199,8 @@ Do you want to continue?`
           return renderLogFileContent();
         case 'reports':
           return renderReportsContent();
-        case 'chatbot':
-          return renderChatbotContent();
+        // case 'chatbot':
+        //   return renderChatbotContent();
         default:
           return renderHomeContent();
       }
@@ -6878,20 +7232,17 @@ Do you want to continue?`
           </Logo>
 
           <HeaderRight>
-            <SearchBox>
-              <Search className="search-icon" />
-              <input
-                type="text"
-                placeholder="Search databases..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-            </SearchBox>
-
-            <ActionButton onClick={fetchUserDatabases}>
-              <RotateCw size={16} />
-              Refresh
-            </ActionButton>
+            {activeTab === 'home' && (
+              <SearchBox>
+                <Search className="search-icon" />
+                <input
+                  type="text"
+                  placeholder="Search databases..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                />
+              </SearchBox>
+            )}
 
             <UserMenuContainer className="user-menu-container">
               <UserMenuButton
@@ -6910,14 +7261,6 @@ Do you want to continue?`
 
               {userMenuOpen && (
                 <UserDropdown>
-                  <button className="dropdown-item">
-                    <User className="icon" />
-                    Profile Settings
-                  </button>
-                  <button className="dropdown-item">
-                    <Settings className="icon" />
-                    Preferences
-                  </button>
                   <button className="dropdown-item logout" onClick={handleLogout}>
                     <LogOut className="icon" />
                     Logout
@@ -6949,7 +7292,7 @@ Do you want to continue?`
               onClick={() => setActiveTab('logfile')}
             >
               <FileText className="icon" />
-              LOG&File
+              Log&File
             </div>
             <div
               className={`nav-item ${activeTab === 'reports' ? 'active' : ''}`}
@@ -6958,20 +7301,20 @@ Do you want to continue?`
               <Layers className="icon" />
               Application and Database
             </div>
-             <div
+             {/* <div
               className={`nav-item ${activeTab === 'chatbot' ? 'active' : ''}`}
               onClick={() => setActiveTab('chatbot')}
             >
               <Bot className="icon" />
               Chatbot
-            </div>
-            <div
+            </div> */}
+            {/* <div
               className={`nav-item ${activeTab === 'awr' ? 'active' : ''}`}
               onClick={() => setActiveTab('awr')}
             >
               <ClipboardCheck className="icon" />
               AWR
-            </div>
+            </div> */}
           </Navigation>
         </NavigationSection>
 
@@ -8005,7 +8348,12 @@ Do you want to continue?`
                       color: '#6b7280',
                       fontSize: '12px',
                       fontWeight: '500'
-                    }}>Real-time database monitoring and AI analysis</p>
+                    }}>
+                      {connectedDatabase && databases.find(db => db.id === connectedDatabase)?.db_name
+                        ? `From: ${databases.find(db => db.id === connectedDatabase)?.db_name}`
+                        : 'Connect to a database to view alert logs'
+                      }
+                    </p>
                   </div>
                 </div>
                 <button
@@ -8858,7 +9206,12 @@ Do you want to continue?`
                       color: '#6b7280',
                       fontSize: '13px',
                       fontWeight: '500'
-                    }}>Oracle EBS Data Transfer Files</p>
+                    }}>
+                      {connectedDatabase && databases.find(db => db.id === connectedDatabase)?.db_name
+                        ? `From: ${databases.find(db => db.id === connectedDatabase)?.db_name}`
+                        : 'Connect to a database to generate LDT files'
+                      }
+                    </p>
                   </div>
                 </div>
                 <button
@@ -9022,7 +9375,12 @@ Do you want to continue?`
                       color: '#6b7280',
                       fontSize: '13px',
                       fontWeight: '500'
-                    }}>FNDLOAD Data Transfer Configuration</p>
+                    }}>
+                      {connectedDatabase && databases.find(db => db.id === connectedDatabase)?.db_name
+                        ? `From: ${databases.find(db => db.id === connectedDatabase)?.db_name}`
+                        : 'Connect to a database to generate files'
+                      }
+                    </p>
                   </div>
                 </div>
                 <button
@@ -9245,6 +9603,7 @@ Do you want to continue?`
           <PackageCard
             onClose={() => setShowPackageModal(false)}
             databaseId={connectedDatabase}
+            databaseName={databases.find(db => db.id === connectedDatabase)?.db_name}
           />
         )}
 
@@ -9277,6 +9636,7 @@ Do you want to continue?`
               <ViewsCard
                 onClose={() => setShowViewsModal(false)}
                 databaseId={connectedDatabase}
+                databaseName={databases.find(db => db.id === connectedDatabase)?.db_name}
               />
             </div>
           </div>
@@ -9287,6 +9647,16 @@ Do you want to continue?`
           <ModuleFileExport
             onClose={() => setShowModuleExportModal(false)}
             databaseId={connectedDatabase}
+            databaseName={databases.find(db => db.id === connectedDatabase)?.db_name}
+          />
+        )}
+
+        {/* Inactive Sessions Modal */}
+        {showInactiveSessionModal && (
+          <InactiveSessionCard
+            onClose={() => setShowInactiveSessionModal(false)}
+            connectedDatabase={connectedDatabase}
+            databaseName={databases.find(db => db.id === connectedDatabase)?.db_name}
           />
         )}
 
@@ -9330,7 +9700,10 @@ Do you want to continue?`
                       Concurrent Programs
                     </h2>
                     <p style={{ margin: '2px 0 0 0', color: '#6b7280', fontSize: '13px', fontWeight: '500' }}>
-                      Running concurrent programs ({concurrentPrograms.length})
+                      {connectedDatabase && databases.find(db => db.id === connectedDatabase)?.db_name
+                        ? `From: ${databases.find(db => db.id === connectedDatabase)?.db_name}`
+                        : 'Connect to a database'
+                      }
                     </p>
                   </div>
                 </div>
@@ -9505,7 +9878,17 @@ Do you want to continue?`
           <ModalOverlay onClick={() => setShowAdvancedQueryModal(false)}>
             <ModalContent onClick={(e) => e.stopPropagation()} style={{ maxWidth: '600px' }}>
               <ModalHeader>
-                <h2>Advanced Query Lookup</h2>
+                <div>
+                  <h2 style={{ margin: 0, color: '#111827', fontSize: '20px', fontWeight: '700', letterSpacing: '-0.01em' }}>
+                    Advanced Query Lookup
+                  </h2>
+                  <p style={{ margin: '2px 0 0 0', color: '#6b7280', fontSize: '13px', fontWeight: '500' }}>
+                    {connectedDatabase && databases.find(db => db.id === connectedDatabase)?.db_name
+                      ? `From: ${databases.find(db => db.id === connectedDatabase)?.db_name}`
+                      : 'Connect to a database'
+                    }
+                  </p>
+                </div>
                 <button onClick={() => setShowAdvancedQueryModal(false)} style={{
                   background: 'none',
                   border: 'none',
@@ -9542,7 +9925,17 @@ Do you want to continue?`
           <ModalOverlay onClick={() => setShowCreateUserModal(false)}>
             <ModalContent onClick={(e) => e.stopPropagation()} style={{ maxWidth: '700px', maxHeight: '90vh', overflowY: 'auto' }}>
               <ModalHeader>
-                <h2>Create User</h2>
+                <div>
+                  <h2 style={{ margin: 0, color: '#111827', fontSize: '20px', fontWeight: '700', letterSpacing: '-0.01em' }}>
+                    Create User
+                  </h2>
+                  <p style={{ margin: '2px 0 0 0', color: '#6b7280', fontSize: '13px', fontWeight: '500' }}>
+                    {connectedDatabase && databases.find(db => db.id === connectedDatabase)?.db_name
+                      ? `From: ${databases.find(db => db.id === connectedDatabase)?.db_name}`
+                      : 'Connect to a database'
+                    }
+                  </p>
+                </div>
                 <button onClick={() => setShowCreateUserModal(false)} style={{
                   background: 'none',
                   border: 'none',

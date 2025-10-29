@@ -302,7 +302,7 @@ const Message = styled.div`
   }
 `;
 
-const ModuleFileExport = ({ onClose, databaseId }) => {
+const ModuleFileExport = ({ onClose, databaseId, databaseName }) => {
   const [modules, setModules] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedModule, setSelectedModule] = useState(null);
@@ -523,7 +523,9 @@ const ModuleFileExport = ({ onClose, databaseId }) => {
                   Module File Export
                 </h2>
                 <p style={{ margin: '2px 0 0 0', color: '#6b7280', fontSize: '13px', fontWeight: '500' }}>
-                  Loading available modules...
+                  {databaseName &&
+                    `From: ${databaseName || 'Connected Database'}`
+                  }
                 </p>
               </div>
             </div>
@@ -605,7 +607,9 @@ const ModuleFileExport = ({ onClose, databaseId }) => {
                 Module File Export
               </h2>
               <p style={{ margin: '2px 0 0 0', color: '#6b7280', fontSize: '13px', fontWeight: '500' }}>
-                Export data in various formats (CSV, JSON, XML)
+                {databaseName &&
+                  `From: ${databaseName || 'Connected Database'}`
+                }
               </p>
             </div>
           </div>

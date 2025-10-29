@@ -388,7 +388,7 @@ const Message = styled.div`
   }
 `;
 
-const PackageCard = ({ onClose, databaseId }) => {
+const PackageCard = ({ onClose, databaseId, databaseName }) => {
   const [showModal, setShowModal] = useState(false);
   const [packageName, setPackageName] = useState('');
   const [selectedComponents, setSelectedComponents] = useState([]);
@@ -694,7 +694,9 @@ ${componentData.content}
                   PL/SQL Package Fetcher
                 </h2>
                 <p style={{ margin: '2px 0 0 0', color: '#6b7280', fontSize: '13px', fontWeight: '500' }}>
-                  Fetch and download PL/SQL package specifications and bodies
+                  {databaseName &&
+                    `From: ${databaseName || 'Connected Database'}`
+                  }
                 </p>
               </div>
             </div>
@@ -959,7 +961,9 @@ ${componentData.content}
                     PL/SQL Package Fetcher
                   </h2>
                   <p style={{ margin: '2px 0 0 0', color: '#6b7280', fontSize: '13px', fontWeight: '500' }}>
-                    Fetch and download PL/SQL package specifications and bodies
+                    {databaseName &&
+                      `From: ${databaseName || 'Connected Database'}`
+                    }
                   </p>
                 </div>
               </div>

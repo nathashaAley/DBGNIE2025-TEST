@@ -546,7 +546,7 @@ const NoData = styled.div`
   border: 1px solid #e5e7eb;
 `;
 
-const ViewsCard = ({ onClose, databaseId }) => {
+const ViewsCard = ({ onClose, databaseId, databaseName }) => {
   const [showModal, setShowModal] = useState(false);
   const [viewName, setViewName] = useState('');
   const [loading, setLoading] = useState(false);
@@ -735,7 +735,9 @@ const ViewsCard = ({ onClose, databaseId }) => {
                   Database Views Fetcher
                 </h2>
                 <p style={{ margin: '2px 0 0 0', color: '#6b7280', fontSize: '13px', fontWeight: '500' }}>
-                  Discover and export database view definitions
+                  {databaseName &&
+                    `From: ${databaseName || 'Connected Database'}`
+                  }
                 </p>
               </div>
             </div>
@@ -1063,7 +1065,9 @@ const ViewsCard = ({ onClose, databaseId }) => {
                     Database Views Fetcher
                   </h2>
                   <p style={{ margin: '2px 0 0 0', color: '#6b7280', fontSize: '13px', fontWeight: '500' }}>
-                    Discover and export database view definitions
+                    {databaseName &&
+                      `From: ${databaseName || 'Connected Database'}`
+                    }
                   </p>
                 </div>
               </div>

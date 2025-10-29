@@ -1,5 +1,6 @@
 from rest_framework import status, permissions
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -23,7 +24,7 @@ import time
 import traceback
 import cohere
 
-from .models import User, UserSession, UserLoginAuth, PasswordResetToken, Database, UserDatabaseAccess, Request, DBAUpdate, DBAUpdateReadStatus, DBAUpdateDismissedStatus
+from .models import User, UserSession, UserLoginAuth, PasswordResetToken, Database, UserDatabaseAccess, Request, DBAUpdate, DBAUpdateReadStatus, DBAUpdateDismissedStatus, RegistrationRequest
 from .serializers import (
     LoginSerializer, 
     RegisterSerializer, 
@@ -829,19 +830,56 @@ def superadmin_stats_view(request):
         }, status=status.HTTP_401_UNAUTHORIZED)
     
     try:
+        logger.info("📊 Starting to fetch SuperAdmin stats...")
+
+        # Fetch each stat individually to identify which one fails
+        try:
+            total_databases = Database.objects.count()
+            logger.info(f"✅ Total databases: {total_databases}")
+        except Exception as e:
+            logger.error(f"❌ Error counting databases: {str(e)}")
+            total_databases = 0
+
+        try:
+            dba_users = User.objects.filter(role='dba').count()
+            logger.info(f"✅ DBA users: {dba_users}")
+        except Exception as e:
+            logger.error(f"❌ Error counting DBA users: {str(e)}")
+            dba_users = 0
+
+        try:
+            dev_users = User.objects.filter(role='user').count()
+            logger.info(f"✅ Developer users: {dev_users}")
+        except Exception as e:
+            logger.error(f"❌ Error counting developer users: {str(e)}")
+            dev_users = 0
+
+        try:
+            pending_requests = RegistrationRequest.objects.filter(status='pending').count()
+            logger.info(f"✅ Pending requests: {pending_requests}")
+        except Exception as e:
+            logger.error(f"❌ Error counting pending requests: {str(e)}")
+            pending_requests = 0
+
         stats = {
-            'total_databases': Database.objects.count(),
-            'dba_users': User.objects.filter(role='dba').count(),
-            'dev_users': User.objects.filter(role='user').count(),
-            'pending_requests': Request.objects.filter(status='pending').count()
+            'total_databases': total_databases,
+            'dba_users': dba_users,
+            'dev_users': dev_users,
+            'pending_requests': pending_requests
         }
-        
+
+        logger.info(f"📈 SuperAdmin stats successfully compiled: {stats}")
+
         return Response(stats)
-        
+
     except Exception as e:
-        logger.error(f"Failed to get SuperAdmin stats: {str(e)}")
+        logger.error(f"❌ CRITICAL: Failed to get SuperAdmin stats: {str(e)}")
+        logger.exception(e)  # This will log the full stack trace
+        import traceback
+        logger.error(f"Full traceback: {traceback.format_exc()}")
         return Response({
-            'error': 'Failed to retrieve statistics'
+            'error': 'Failed to retrieve statistics',
+            'details': str(e)
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
@@ -1490,7 +1528,23 @@ def connect_to_database_view(request):
                     return Response({
                         'error': 'Database connection information incomplete'
                     }, status=status.HTTP_400_BAD_REQUEST)
-            
+
+            # Log connection details (mask password for security)
+            logger.info(f"=== Database Connection Attempt ===")
+            logger.info(f"User: {user.username}")
+            logger.info(f"Client: {database.client_name}")
+            logger.info(f"Instance: {database.db_name}")
+            logger.info(f"Database ID: {database.id}")
+            logger.info(f"Connection Details:")
+            logger.info(f"  - Hostname: {database.db_hostname}")
+            logger.info(f"  - Port: {database.port or 1521}")
+            logger.info(f"  - Service Name: {database.service_name}")
+            logger.info(f"  - DSN: {dsn}")
+            logger.info(f"  - System Username: {database.system_username}")
+            logger.info(f"  - Password Length: {len(database.system_password) if database.system_password else 0} chars")
+            logger.info(f"  - Password Starts With: {database.system_password[:3] if database.system_password and len(database.system_password) >= 3 else 'N/A'}***")
+            logger.info(f"=== End Connection Details ===")
+
             # Test connection
             import cx_Oracle
             connection = cx_Oracle.connect(
@@ -1528,7 +1582,36 @@ def connect_to_database_view(request):
             })
             
         except Exception as conn_error:
-            logger.error(f"Database connection failed for user {user.username} to {database.client_name}/{database.db_name}: {str(conn_error)}")
+            logger.error(f"=== DATABASE CONNECTION FAILED ===")
+            logger.error(f"User: {user.username}")
+            logger.error(f"Client: {database.client_name}")
+            logger.error(f"Instance: {database.db_name}")
+            logger.error(f"Error Type: {type(conn_error).__name__}")
+            logger.error(f"Error Message: {str(conn_error)}")
+            logger.error(f"Connection String Used:")
+            logger.error(f"  - DSN: {dsn}")
+            logger.error(f"  - Username: {database.system_username}")
+            logger.error(f"  - Hostname: {database.db_hostname}")
+            logger.error(f"  - Port: {database.port or 1521}")
+            logger.error(f"  - Service Name: {database.service_name}")
+
+            # Check for specific Oracle errors
+            error_str = str(conn_error)
+            if 'ORA-12514' in error_str:
+                logger.error(f"ORA-12514: Service name '{database.service_name}' is not known to the listener")
+                logger.error(f"Possible issues:")
+                logger.error(f"  1. Service name is incorrect (check tnsnames.ora or lsnrctl services)")
+                logger.error(f"  2. Database instance is not registered with the listener")
+                logger.error(f"  3. Service name case sensitivity issue")
+            elif 'ORA-12541' in error_str:
+                logger.error(f"ORA-12541: Listener not available at {database.db_hostname}:{database.port or 1521}")
+            elif 'ORA-01017' in error_str:
+                logger.error(f"ORA-01017: Invalid username/password for '{database.system_username}'")
+            elif 'ORA-12545' in error_str:
+                logger.error(f"ORA-12545: Host '{database.db_hostname}' is unreachable")
+
+            logger.error(f"=== END CONNECTION FAILURE ===")
+
             return Response({
                 'success': False,
                 'error': f'Failed to connect to database: {str(conn_error)}'
@@ -3853,5 +3936,284 @@ def kill_concurrent_program(request):
         return Response({
             'status': 'error',
             'message': f'Failed to kill concurrent program: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+# ==================== REGISTRATION REQUEST VIEWS ====================
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def registration_request_view(request):
+    """
+    Submit a registration request for superadmin approval
+    """
+    from django.contrib.auth.hashers import make_password
+    from .models import RegistrationRequest
+
+    try:
+        logger.info("=" * 60)
+        logger.info("📝 REGISTRATION REQUEST RECEIVED")
+        logger.info("=" * 60)
+
+        data = request.data
+        email = data.get('email')
+        username = data.get('username', '')
+        password = data.get('password')
+        first_name = data.get('first_name')
+        last_name = data.get('last_name')
+        phone = data.get('phone', '')
+        department = data.get('department', '')
+        requested_role = data.get('role', data.get('requested_role', 'user'))
+
+        logger.info(f"Request data: {email} ({username}) - {first_name} {last_name}")
+
+        # Validate required fields
+        if not all([email, password, first_name, last_name]):
+            logger.warning("❌ Missing required fields")
+            return Response({
+                'success': False,
+                'message': 'Email, password, first name, and last name are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Check if user already exists
+        if User.objects.filter(email=email).exists():
+            logger.warning(f"❌ User already exists: {email}")
+            return Response({
+                'success': False,
+                'message': 'An account with this email already exists'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Check if pending request already exists
+        if RegistrationRequest.objects.filter(email=email, status='pending').exists():
+            logger.warning(f"❌ Pending request already exists: {email}")
+            return Response({
+                'success': False,
+                'message': 'A registration request with this email is already pending approval'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Create registration request
+        registration_req = RegistrationRequest.objects.create(
+            email=email,
+            username=username,
+            first_name=first_name,
+            last_name=last_name,
+            phone=phone,
+            department=department,
+            requested_role=requested_role,
+            password_hash=make_password(password)
+        )
+
+        logger.info(f"✅ NEW REGISTRATION REQUEST CREATED!")
+        logger.info(f"   Email: {email}")
+        logger.info(f"   Username: {username or 'N/A'}")
+        logger.info(f"   Name: {first_name} {last_name}")
+        logger.info(f"   Phone: {phone or 'N/A'}")
+        logger.info(f"   Department: {department or 'N/A'}")
+        logger.info(f"   Role: {requested_role}")
+        logger.info(f"   Status: PENDING - Awaiting superadmin approval")
+        logger.info("=" * 60)
+
+        return Response({
+            'success': True,
+            'message': 'Registration request submitted successfully'
+        }, status=status.HTTP_201_CREATED)
+
+    except Exception as e:
+        logger.error(f"❌ ERROR in registration_request_view: {str(e)}")
+        logger.error(traceback.format_exc())
+        return Response({
+            'success': False,
+            'message': f'An error occurred: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_registration_requests_view(request):
+    """
+    Get all pending registration requests (superadmin only)
+    """
+    from .models import RegistrationRequest
+
+    try:
+        logger.info("=" * 60)
+        logger.info("📋 FETCHING PENDING REGISTRATION REQUESTS")
+        logger.info("=" * 60)
+
+        user = request.user
+        logger.info(f"Request by: {user.email} (ID: {user.id})")
+        logger.info(f"User role: {user.role}")
+
+        # Check if user is superadmin
+        if user.role != 'admin':
+            logger.warning(f"❌ UNAUTHORIZED: User {user.email} is not superadmin")
+            return Response({
+                'success': False,
+                'message': 'Unauthorized. Superadmin access required.'
+            }, status=status.HTTP_403_FORBIDDEN)
+
+        pending_requests = RegistrationRequest.objects.filter(
+            status='pending'
+        ).order_by('-requested_at')
+
+        logger.info(f"✅ Found {pending_requests.count()} pending request(s)")
+        for req in pending_requests:
+            logger.info(f"   - {req.email} ({req.first_name} {req.last_name}) - Role: {req.requested_role}")
+        logger.info("=" * 60)
+
+        requests_data = [{
+            'id': req.id,
+            'email': req.email,
+            'username': req.username,
+            'first_name': req.first_name,
+            'last_name': req.last_name,
+            'phone': req.phone,
+            'department': req.department,
+            'requested_role': req.requested_role,
+            'role': req.requested_role,  # Also include as 'role' for frontend compatibility
+            'status': req.status,
+            'requested_at': req.requested_at.isoformat() if req.requested_at else None,
+            'created_at': req.requested_at.isoformat() if req.requested_at else None,  # Also include as 'created_at' for frontend compatibility
+            'processed_at': req.processed_at.isoformat() if req.processed_at else None,
+            'processed_by': req.processed_by.id if req.processed_by else None,
+            'rejection_reason': req.rejection_reason
+        } for req in pending_requests]
+
+        return Response({
+            'success': True,
+            'requests': requests_data
+        }, status=status.HTTP_200_OK)
+
+    except Exception as e:
+        logger.error(f"❌ ERROR in get_registration_requests_view: {str(e)}")
+        logger.error(traceback.format_exc())
+        return Response({
+            'success': False,
+            'message': f'An error occurred: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def approve_registration_request_view(request, request_id):
+    """
+    Approve a registration request and create user account (superadmin only)
+    """
+    from .models import RegistrationRequest
+
+    try:
+        user = request.user
+
+        # Check if user is superadmin
+        if user.role != 'admin':
+            return Response({
+                'success': False,
+                'message': 'Unauthorized. Superadmin access required.'
+            }, status=status.HTTP_403_FORBIDDEN)
+
+        # Get registration request
+        try:
+            registration_req = RegistrationRequest.objects.get(id=request_id)
+        except RegistrationRequest.DoesNotExist:
+            return Response({
+                'success': False,
+                'message': 'Registration request not found'
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        if registration_req.status != 'pending':
+            return Response({
+                'success': False,
+                'message': f'Request has already been {registration_req.status}'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Create new user
+        new_user = User.objects.create(
+            username=registration_req.email,  # Use email as username
+            email=registration_req.email,
+            first_name=registration_req.first_name,
+            last_name=registration_req.last_name,
+            department=registration_req.department,
+            role=registration_req.requested_role,
+            password=registration_req.password_hash,  # Already hashed
+            is_active=True
+        )
+
+        # Update registration request
+        registration_req.status = 'approved'
+        registration_req.processed_at = timezone.now()
+        registration_req.processed_by = user
+        registration_req.save()
+
+        logger.info(f"Superadmin {user.email} approved registration request for {registration_req.email}")
+
+        return Response({
+            'success': True,
+            'message': 'Registration request approved and user account created'
+        }, status=status.HTTP_200_OK)
+
+    except Exception as e:
+        logger.error(f"❌ ERROR in approve_registration_request_view: {str(e)}")
+        logger.error(traceback.format_exc())
+        return Response({
+            'success': False,
+            'message': f'An error occurred: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def reject_registration_request_view(request, request_id):
+    """
+    Reject a registration request (superadmin only)
+    """
+    from .models import RegistrationRequest
+
+    try:
+        user = request.user
+
+        # Check if user is superadmin
+        if user.role != 'admin':
+            return Response({
+                'success': False,
+                'message': 'Unauthorized. Superadmin access required.'
+            }, status=status.HTTP_403_FORBIDDEN)
+
+        # Get registration request
+        try:
+            registration_req = RegistrationRequest.objects.get(id=request_id)
+        except RegistrationRequest.DoesNotExist:
+            return Response({
+                'success': False,
+                'message': 'Registration request not found'
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        if registration_req.status != 'pending':
+            return Response({
+                'success': False,
+                'message': f'Request has already been {registration_req.status}'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        rejection_reason = request.data.get('reason', 'No reason provided')
+
+        # Update registration request
+        registration_req.status = 'rejected'
+        registration_req.processed_at = timezone.now()
+        registration_req.processed_by = user
+        registration_req.rejection_reason = rejection_reason
+        registration_req.save()
+
+        logger.info(f"Superadmin {user.email} rejected registration request for {registration_req.email}")
+
+        return Response({
+            'success': True,
+            'message': 'Registration request rejected'
+        }, status=status.HTTP_200_OK)
+
+    except Exception as e:
+        logger.error(f"❌ ERROR in reject_registration_request_view: {str(e)}")
+        logger.error(traceback.format_exc())
+        return Response({
+            'success': False,
+            'message': f'An error occurred: {str(e)}'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
