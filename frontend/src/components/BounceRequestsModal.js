@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import styled from 'styled-components';
-import { X, Server, Database, Activity, FileText, Wifi, Globe } from 'lucide-react';
+import { X, Server, Database, Activity, FileText, Globe } from 'lucide-react';
 import api from '../services/api';
 
 // Styled Components
@@ -118,13 +118,13 @@ const CloseButton = styled.button`
 
 const services = [
   {
-    id: 'forms',
-    name: 'Forms Server Listener',
-    description: 'Oracle Forms listener service',
-    icon: FileText
+    id: 'concurrent_manager',
+    name: 'Concurrent Manager',
+    description: 'EBS concurrent processing',
+    icon: Activity
   },
   {
-    id: 'ebs',
+    id: 'application',
     name: 'EBS Application',
     description: 'E-Business Suite application',
     icon: Server
@@ -134,30 +134,6 @@ const services = [
     name: 'Database',
     description: 'Oracle database service',
     icon: Database
-  },
-  {
-    id: 'concurrent_manager',
-    name: 'Concurrent Manager',
-    description: 'EBS concurrent processing',
-    icon: Activity
-  },
-  {
-    id: 'gsm',
-    name: 'GSM Services',
-    description: 'Generic Service Management',
-    icon: Wifi
-  },
-  {
-    id: 'http_server',
-    name: 'HTTP Server',
-    description: 'Web server service',
-    icon: Globe
-  },
-  {
-    id: 'http_server_process_manager',
-    name: 'HTTP Server Process Manager',
-    description: 'Apache process manager',
-    icon: Server
   }
 ];
 

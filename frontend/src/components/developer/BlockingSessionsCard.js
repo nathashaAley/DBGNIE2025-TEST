@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import styled from 'styled-components';
-import { AlertTriangle, Clock, User, Server, Eye, X, Shield, AlertOctagon, RotateCw } from 'lucide-react';
+import { AlertTriangle, Clock, User, Server, Eye, X, Shield, AlertOctagon } from 'lucide-react';
 
 const BlockingSessionsContainer = styled.div`
   background: white;
@@ -67,7 +67,7 @@ const StatusBadge = styled.div`
   border-radius: 6px;
   font-size: 11px;
   font-weight: 600;
-  
+
   ${props => props.status === 'blocking' ? `
     background: linear-gradient(135deg, #fef2f2, #fee2e2);
     border: 1px solid #fca5a5;
@@ -81,40 +81,6 @@ const StatusBadge = styled.div`
     border: 1px solid #10b981;
     color: #065f46;
   `}
-`;
-
-const RefreshButton = styled.button`
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  padding: 4px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-  
-  &:hover {
-    background: #f1f5f9;
-    border-color: #cbd5e1;
-  }
-  
-  &:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-  
-  svg {
-    width: 14px;
-    height: 14px;
-    color: #64748b;
-    ${props => props.loading && 'animation: spin 1s linear infinite;'}
-  }
-  
-  @keyframes spin {
-    from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
-  }
 `;
 
 const SessionsList = styled.div`
@@ -489,11 +455,11 @@ const BlockingSessionsCard = ({ connectedDatabase, databases, user }) => {
         <div className="right">
           <StatusBadge status={hasBlockingIssues ? (blockingSessions.some(s => s.relationship_type === 'you_are_blocking') ? 'blocking' : 'blocked') : 'clear'}>
             {hasBlockingIssues ? (
-              blockingSessions.some(s => s.relationship_type === 'you_are_blocking') ? 
+              blockingSessions.some(s => s.relationship_type === 'you_are_blocking') ?
               <>
                 <AlertOctagon size={12} />
                 BLOCKING
-              </> : 
+              </> :
               <>
                 <AlertTriangle size={12} />
                 BLOCKED
@@ -505,10 +471,6 @@ const BlockingSessionsCard = ({ connectedDatabase, databases, user }) => {
               </>
             )}
           </StatusBadge>
-          
-          <RefreshButton onClick={fetchBlockingSessions} disabled={loading} loading={loading}>
-            <RotateCw size={14} />
-          </RefreshButton>
         </div>
       </CardHeader>
 

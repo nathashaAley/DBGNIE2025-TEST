@@ -694,6 +694,7 @@ const EBSResponsibilities = ({ user, connectedDatabase, databases }) => {
         responsibility_name: responsibility.responsibility_name,
         responsibility_key: responsibility.responsibility_key,
         application_name: responsibility.application_name,
+        application_short_name: responsibility.application_short_name,  // Added for EBS API
         user_email: user.email,
         user_name: `${user.first_name} ${user.last_name}`,
         justification: 'Requesting re-activation of expired EBS responsibility',

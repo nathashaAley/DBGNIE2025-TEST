@@ -82,6 +82,7 @@ urlpatterns = [
     path('dba/updates/<int:update_id>/', views.dba_update_detail, name='dba_update_detail'),
     path('dba/updates/<int:update_id>/read/', views.mark_update_as_read, name='mark_update_as_read'),
     path('dba/updates/<int:update_id>/dismiss/', views.dismiss_update, name='dismiss_update'),
+    path('dba/updates/clear-all/', views.clear_all_user_updates, name='clear_all_user_updates'),
     path('dba/updates/clear/', views.clear_all_updates, name='clear_all_updates'),
     path('dba/updates/stats/', views.dba_updates_stats, name='dba_updates_stats'),
     path('dba/updates/cleanup/', views.manual_cleanup_old_updates, name='manual_cleanup_old_updates'),
@@ -106,6 +107,7 @@ urlpatterns = [
 
     # Inactive Sessions endpoints
     path('sessions/inactive/', package_views.fetch_inactive_sessions, name='fetch_inactive_sessions'),
+    path('sessions/kill/', package_views.kill_session, name='kill_session'),
 
     # Concurrent Programs endpoints
     path('concurrent-programs/', views.get_concurrent_programs, name='get_concurrent_programs'),
@@ -116,4 +118,7 @@ urlpatterns = [
     path('registration-requests/', views.get_registration_requests_view, name='get_registration_requests'),
     path('approve-request/<int:request_id>/', views.approve_registration_request_view, name='approve_registration_request'),
     path('reject-request/<int:request_id>/', views.reject_registration_request_view, name='reject_registration_request'),
+
+    # Concurrent Session Check endpoint
+    path('check-concurrent-sessions/', views.check_concurrent_sessions, name='check_concurrent_sessions'),
 ]

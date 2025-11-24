@@ -15,6 +15,7 @@ from django.utils import timezone
 from django.contrib.auth.signals import user_logged_in
 from django.core.mail import send_mail
 from django.conf import settings
+from django.db.models import Q
 from datetime import timedelta
 import logging
 import subprocess
@@ -23,6 +24,7 @@ import paramiko
 import time
 import traceback
 import cohere
+import socket
 
 from .models import User, UserSession, UserLoginAuth, PasswordResetToken, Database, UserDatabaseAccess, Request, DBAUpdate, DBAUpdateReadStatus, DBAUpdateDismissedStatus, RegistrationRequest
 from .serializers import (
@@ -38,7 +40,7 @@ from .serializers import (
     DBAUpdateReadStatusSerializer,
     DBAUpdateDismissedStatusSerializer
 )
-from .utils import DatabaseConnectionTester, test_ssh_connection
+from .utils import DatabaseConnectionTester, test_ssh_connection, get_ssh_credentials, build_ssh_command
 
 logger = logging.getLogger(__name__)
 
@@ -132,29 +134,118 @@ def login_view(request):
                 last_login=timezone.now()
             )
         
-        # Create session record
+        # Create session record and detect concurrent logins
         ip_address = get_client_ip(request)
         user_agent = request.META.get('HTTP_USER_AGENT', '')
-        
-        # Check if session already exists to avoid duplicate key error
-        session_key = request.session.session_key or f'jwt_session_{user.id}_{timezone.now().timestamp()}'
+
+        logger.info(f"🔐 Login attempt for {user.email} from IP: {ip_address}")
+        logger.info(f"   User-Agent: {user_agent}")
+
+        # Clean up old sessions (both inactive and stale active sessions)
+        # 1. Clean up inactive sessions older than 24 hours
+        old_inactive_deleted = UserSession.objects.filter(
+            user=user,
+            is_active=False,
+            last_activity__lt=timezone.now() - timedelta(hours=24)
+        ).delete()
+
+        # 2. Clean up stale "active" sessions that haven't been active in 15 minutes
+        # These are sessions that are marked active but haven't had activity (likely browser was closed without logout)
+        stale_active_deleted = UserSession.objects.filter(
+            user=user,
+            is_active=True,
+            last_activity__lt=timezone.now() - timedelta(minutes=15)
+        ).update(is_active=False)
+
+        if old_inactive_deleted[0] > 0 or stale_active_deleted > 0:
+            logger.info(f"🧹 Cleaned up {old_inactive_deleted[0]} old inactive and {stale_active_deleted} stale active sessions for {user.email}")
+
+        # Check for active sessions from different IPs OR different browsers (concurrent login detection)
+        # Get all active sessions for this user in the last 30 minutes
+        # EXCLUDE the current IP+UserAgent combination to avoid self-detection
+        all_active_sessions = UserSession.objects.filter(
+            user=user,
+            is_active=True,
+            last_activity__gte=timezone.now() - timedelta(minutes=30)
+        ).exclude(
+            ip_address=ip_address,
+            user_agent=user_agent
+        )
+
+        logger.info(f"📊 Found {all_active_sessions.count()} active sessions for {user.email} (excluding current browser)")
+
+        # Check if there's a session with different IP or different user agent
+        concurrent_sessions = []
+        for session in all_active_sessions:
+            logger.info(f"🔍 Comparing: Existing session IP={session.ip_address}, UA={session.user_agent[:50]} vs New IP={ip_address}, UA={user_agent[:50]}")
+            # This session is different from the current login
+            logger.info(f"⚠️ Concurrent session detected!")
+            concurrent_sessions.append(session)
+
+        logger.info(f"📋 Total concurrent sessions found: {len(concurrent_sessions)}")
+
+        # Just log concurrent sessions - the API will check in real-time
+        if concurrent_sessions:
+            logger.warning(f"⚠️ Concurrent login detected for {user.email}: {len(concurrent_sessions)} other active session(s)")
+
+        # Check if session already exists for this specific IP + User Agent combination
+        import hashlib
+        # Create a unique session key based on user, IP, user agent, and timestamp
+        unique_string = f"{user.id}_{ip_address}_{user_agent}_{timezone.now().timestamp()}"
+        session_key = hashlib.md5(unique_string.encode()).hexdigest()[:40]
+
+        logger.info(f"🔍 Looking for existing session with IP={ip_address} and matching User-Agent...")
         existing_session = UserSession.objects.filter(
-            user=user, 
-            ip_address=ip_address, 
+            user=user,
+            ip_address=ip_address,
+            user_agent=user_agent,
             is_active=True
         ).first()
-        
+
         if existing_session:
+            logger.info(f"✅ Found existing session ID {existing_session.id} - will update it")
+        else:
+            logger.info(f"❌ No existing session found - will create new one")
+
+        # Check total active sessions for this user BEFORE creating/updating
+        total_active_before = UserSession.objects.filter(user=user, is_active=True).count()
+        logger.info(f"📊 Total active sessions BEFORE update: {total_active_before}")
+
+        # Log all active sessions to debug
+        if total_active_before > 0:
+            logger.info(f"   Existing active sessions:")
+            for s in UserSession.objects.filter(user=user, is_active=True):
+                logger.info(f"     Session ID {s.id}: IP={s.ip_address}, UA matches={s.user_agent == user_agent}")
+
+        if existing_session:
+            # Same browser/device - just update the last activity
             existing_session.last_activity = timezone.now()
             existing_session.save()
+            logger.info(f"✅ Updated existing session {existing_session.id} for {user.email} from {ip_address}")
         else:
-            UserSession.objects.create(
-                user=user,
-                ip_address=ip_address,
-                user_agent=user_agent,
-                session_key=session_key
-            )
-        
+            # New browser/device - create new session
+            try:
+                new_session = UserSession.objects.create(
+                    user=user,
+                    ip_address=ip_address,
+                    user_agent=user_agent,
+                    session_key=session_key
+                )
+                logger.info(f"🆕 Created new session {new_session.id} for {user.email} from {ip_address} with user agent: {user_agent[:50]}")
+            except Exception as e:
+                logger.error(f"❌ Error creating session: {str(e)}")
+                # If there's a duplicate key error, just update the existing one
+                UserSession.objects.filter(session_key=session_key).update(
+                    last_activity=timezone.now(),
+                    is_active=True
+                )
+
+        # Check total active sessions for this user AFTER creating/updating
+        total_active_after = UserSession.objects.filter(user=user, is_active=True).count()
+        logger.info(f"📊 Total active sessions AFTER update: {total_active_after}")
+        if total_active_after > 1:
+            logger.warning(f"⚠️ User {user.email} now has {total_active_after} active sessions!")
+
         logger.info(f"User {user.email} logged in successfully from {ip_address}")
         
         return Response({
@@ -239,20 +330,57 @@ def logout_view(request):
     User logout endpoint
     """
     try:
+        # Try to blacklist refresh token if provided (optional, may not be supported)
         refresh_token = request.data.get('refresh_token')
         if refresh_token:
-            token = RefreshToken(refresh_token)
-            token.blacklist()
-        
-        # Deactivate user session
+            try:
+                token = RefreshToken(refresh_token)
+                token.blacklist()
+                logger.info(f"✓ Blacklisted refresh token for {request.user.email}")
+            except AttributeError:
+                logger.warning(f"⚠️ Token blacklisting not available (refresh_token_rotate not installed)")
+            except Exception as token_error:
+                logger.warning(f"⚠️ Could not blacklist token: {str(token_error)}")
+
+        # Deactivate user session for this specific browser/device (primary logout mechanism)
         ip_address = get_client_ip(request)
-        UserSession.objects.filter(
+        user_agent = request.META.get('HTTP_USER_AGENT', '')
+
+        logger.info(f"🚪 Logout requested for {request.user.email} from {ip_address}")
+        logger.info(f"   User Agent: {user_agent[:100]}")
+
+        # First, try exact match (IP + User-Agent)
+        sessions_to_deactivate = UserSession.objects.filter(
             user=request.user,
             ip_address=ip_address,
+            user_agent=user_agent,
             is_active=True
-        ).update(is_active=False)
-        
-        logger.info(f"User {request.user.email} logged out from {ip_address}")
+        )
+
+        logger.info(f"   Found {sessions_to_deactivate.count()} session(s) with exact IP+UA match")
+
+        # If no exact match found, try matching just by IP (User-Agent might have changed slightly)
+        if sessions_to_deactivate.count() == 0:
+            logger.warning(f"   ⚠️ No exact match found, trying IP-only match...")
+            sessions_to_deactivate = UserSession.objects.filter(
+                user=request.user,
+                ip_address=ip_address,
+                is_active=True
+            )
+            logger.info(f"   Found {sessions_to_deactivate.count()} session(s) with IP-only match")
+
+            # Log the User-Agent differences to understand why exact match failed
+            for s in sessions_to_deactivate:
+                logger.info(f"   Stored UA: {s.user_agent[:100]}")
+                logger.info(f"   Current UA: {user_agent[:100]}")
+                logger.info(f"   UA Match: {s.user_agent == user_agent}")
+
+        for s in sessions_to_deactivate:
+            logger.info(f"   Deactivating session ID {s.id}: IP={s.ip_address}, Created={s.created_at}")
+
+        deactivated = sessions_to_deactivate.update(is_active=False)
+
+        logger.info(f"✅ User {request.user.email} logged out from {ip_address}, deactivated {deactivated} session(s)")
         
         return Response({
             'message': 'Logout successful'
@@ -602,6 +730,7 @@ def register_database_view(request):
             path_of_ebsapps_env=data.get('path_of_ebsapps_env', ''),
             apps_username=data.get('apps_username', ''),
             apps_password=data.get('apps_password', ''),
+            weblogic_password=data.get('weblogic_password', ''),
             ssh_port=data.get('ssh_port') or None,
             os_user_name=data.get('os_user_name', ''),
             os_user_password=data.get('os_user_password', ''),
@@ -972,6 +1101,12 @@ def get_all_databases_view(request):
                 'apps_username': db.apps_username,
                 'os_user_name': db.os_user_name,
                 'ssh_port': db.ssh_port,
+                'alert_log_path': db.alert_log_path,
+                'path_of_ebsapps_env': db.path_of_ebsapps_env,
+                'dsn': db.dsn,
+                'dsn_for_cdb': db.dsn_for_cdb,
+                'application_user': db.application_user,
+                'db_user': db.db_user,
                 'created_by': db.created_by.username if db.created_by else 'Unknown',
                 'created_at': db.created_at.strftime('%Y-%m-%d %H:%M:%S'),
                 'is_active': db.is_active
@@ -1029,6 +1164,7 @@ def edit_database_view(request, database_id):
         database.path_of_ebsapps_env = data.get('path_of_ebsapps_env', database.path_of_ebsapps_env)
         database.apps_username = data.get('apps_username', database.apps_username)
         database.apps_password = data.get('apps_password', database.apps_password)
+        database.weblogic_password = data.get('weblogic_password', database.weblogic_password)
         database.ssh_port = data.get('ssh_port') or database.ssh_port
         database.os_user_name = data.get('os_user_name', database.os_user_name)
         database.os_user_password = data.get('os_user_password', database.os_user_password)
@@ -1450,35 +1586,26 @@ def test_oracle_simple(request):
 @permission_classes([permissions.IsAuthenticated])
 def get_user_client_databases_view(request):
     """
-    Get databases accessible to the current user based on their client
+    Get databases accessible to the current user
+
+    NOTE: Client-based filtering removed - all users can see all databases
+    since this tool is for a single client
     """
     try:
         user = request.user
-        
-        # For DBA and regular users, filter by their department (client)
-        if user.role in ['dba', 'user'] and user.department:
-            databases = Database.objects.filter(
-                client_name__iexact=user.department
-            ).values(
-                'id', 'db_name', 'client_name', 'system_username', 
-                'dsn', 'service_name', 'port', 'db_hostname'
-            ).order_by('db_name')
-        # For admin users, return all databases
-        elif user.role == 'admin':
-            databases = Database.objects.all().values(
-                'id', 'db_name', 'client_name', 'system_username', 
-                'dsn', 'service_name', 'port', 'db_hostname'
-            ).order_by('client_name', 'db_name')
-        else:
-            # User has no department assigned or invalid role
-            databases = []
-        
+
+        # Return all active databases for all users (client filtering removed)
+        databases = Database.objects.filter(is_active=True).values(
+            'id', 'db_name', 'client_name', 'system_username',
+            'dsn', 'service_name', 'port', 'db_hostname'
+        ).order_by('client_name', 'db_name')
+
         return Response({
             'databases': list(databases),
             'user_client': user.department,
             'user_role': user.role
         })
-        
+
     except Exception as e:
         logger.error(f"Failed to get user client databases: {str(e)}")
         return Response({
@@ -1653,11 +1780,27 @@ def dba_updates_list(request):
                 dismissed_status__user=user
             ).order_by('-created_at')
         else:
-            # Regular users see updates for their client (excluding dismissed ones)
+            # Regular users see:
+            # 1. Updates for their department (broadcast)
+            # 2. Updates specifically for them (individual notifications)
+            from django.db.models import Q
             client_name = user.department  # department stores client name
-            updates = DBAUpdate.get_active_updates(client_name=client_name).exclude(
+            user_email = user.email
+            # Note: client_name is auto-converted to uppercase by model
+            user_filter = f"USER:{user_email}".upper()
+
+            updates = DBAUpdate.objects.filter(
+                Q(client_name__iexact=client_name) |  # Department-wide updates
+                Q(client_name=user_filter),  # Individual user notifications (uppercase)
+                is_active=True
+            ).exclude(
                 dismissed_status__user=user
-            )
+            ).order_by('-created_at')
+
+            logger.info(f"📬 Fetching updates for {user_email}:")
+            logger.info(f"   Department filter: {client_name}")
+            logger.info(f"   Individual filter: {user_filter}")
+            logger.info(f"   Total updates found: {updates.count()}")
         
         serializer = DBAUpdateSerializer(updates, many=True, context={'request': request})
         return Response({
@@ -1705,7 +1848,14 @@ def dba_update_detail(request, update_id):
     
     # Permission check
     user = request.user
-    if user.role != 'dba' and update.client_name.upper() != user.department.upper():
+    # Allow access if:
+    # 1. User is DBA
+    # 2. Update is for user's department (department-wide)
+    # 3. Update is for this specific user (individual notification)
+    is_for_department = update.client_name.upper() == user.department.upper()
+    is_for_user = update.client_name == f"USER:{user.email}".upper()  # client_name is uppercase
+
+    if user.role != 'dba' and not is_for_department and not is_for_user:
         return Response({
             'error': 'Permission denied'
         }, status=status.HTTP_403_FORBIDDEN)
@@ -1806,10 +1956,13 @@ def dismiss_update(request, update_id):
         return Response({
             'error': 'Update not found'
         }, status=status.HTTP_404_NOT_FOUND)
-    
-    # Permission check - user must be from the same client
+
+    # Permission check - user must be from the same client or notification is for them
     user = request.user
-    if user.role != 'dba' and update.client_name.upper() != user.department.upper():
+    is_for_department = update.client_name.upper() == user.department.upper()
+    is_for_user = update.client_name == f"USER:{user.email}".upper()  # client_name is uppercase
+
+    if user.role != 'dba' and not is_for_department and not is_for_user:
         return Response({
             'error': 'Permission denied'
         }, status=status.HTTP_403_FORBIDDEN)
@@ -1831,6 +1984,46 @@ def dismiss_update(request, update_id):
             'success': True,
             'message': 'Update already dismissed'
         })
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated])
+def clear_all_user_updates(request):
+    """
+    Clear all DBA updates for the current user (developers/users)
+    """
+    user = request.user
+
+    # Get all active updates visible to this user
+    if user.role == 'dba':
+        # DBAs see updates they sent
+        updates = DBAUpdate.objects.filter(
+            sent_by=user,
+            is_active=True
+        )
+    else:
+        # Developers/users see updates for their department or specifically for them
+        updates = DBAUpdate.objects.filter(
+            Q(client_name__iexact=user.department) | Q(client_name__iexact=f"USER:{user.email}"),
+            is_active=True
+        )
+
+    # Dismiss all updates for this user
+    cleared_count = 0
+    for update in updates:
+        dismissed_status, created = DBAUpdateDismissedStatus.objects.get_or_create(
+            update=update,
+            user=user
+        )
+        if created:
+            cleared_count += 1
+
+    logger.info(f"User {user.username} cleared {cleared_count} updates")
+    return Response({
+        'success': True,
+        'message': f'Cleared {cleared_count} notification(s) successfully',
+        'cleared_count': cleared_count
+    })
 
 
 @api_view(['DELETE'])
@@ -2005,82 +2198,820 @@ def request_action(request, request_id):
     """
     Handle request actions (assign, reject, complete)
     """
-    user = request.user
-    
-    # Only DBA and admin can perform actions on requests
-    if user.role not in ['admin', 'dba']:
-        return Response({
-            'success': False,
-            'error': 'Only admin and DBA can perform actions on requests'
-        }, status=status.HTTP_403_FORBIDDEN)
-    
     try:
-        request_entry = Request.objects.get(id=request_id)
-    except Request.DoesNotExist:
-        return Response({
-            'success': False,
-            'error': 'Request not found'
-        }, status=status.HTTP_404_NOT_FOUND)
-    
-    action = request.data.get('action')
-    notes = request.data.get('notes', '')
-    
-    if not action:
-        return Response({
-            'success': False,
-            'error': 'Action is required'
-        }, status=status.HTTP_400_BAD_REQUEST)
-    
-    from django.utils import timezone
-    
-    if action == 'assign':
-        request_entry.status = 'in_progress'
-        request_entry.resolved_by = user
-        message = f'Request assigned to {user.full_name}'
-    elif action == 'reject':
-        request_entry.status = 'rejected'
-        request_entry.resolved_by = user
-        request_entry.resolved_at = timezone.now()
-        message = f'Request rejected by {user.full_name}'
-    elif action == 'complete':
-        request_entry.status = 'completed'
-        request_entry.resolved_by = user
-        request_entry.resolved_at = timezone.now()
-        message = f'Request completed by {user.full_name}'
-    elif action == 'dismiss':
-        # For dismiss, we can either delete the request or mark it as dismissed
-        # For now, let's delete it from the database since it's just a notification dismissal
-        request_id = request_entry.id
-        request_entry.delete()
-        return Response({
-            'success': True,
-            'message': f'Request dismissed by {user.full_name}',
-            'dismissed_id': request_id
-        })
-    else:
-        return Response({
-            'success': False,
-            'error': 'Invalid action. Must be assign, reject, complete, or dismiss'
-        }, status=status.HTTP_400_BAD_REQUEST)
-    
-    # Add notes to description if provided
-    if notes:
-        request_entry.description += f"\n\n--- DBA Notes ({timezone.now().strftime('%Y-%m-%d %H:%M:%S')}) ---\n{notes}"
-    
-    request_entry.save()
-    
-    return Response({
-        'success': True,
-        'message': message,
-        'request': {
-            'id': request_entry.id,
-            'status': request_entry.status,
-            'resolved_by': request_entry.resolved_by.full_name if request_entry.resolved_by else None,
-            'resolved_at': request_entry.resolved_at.isoformat() if request_entry.resolved_at else None,
-            'updated_at': request_entry.updated_at.isoformat()
-        }
-    })
+        logger.info("="*80)
+        logger.info(f"🔵 REQUEST ACTION ENDPOINT HIT")
+        logger.info(f"Request ID: {request_id}")
+        logger.info(f"Method: {request.method}")
+        logger.info(f"User: {request.user.email if request.user else 'None'}")
+        logger.info(f"Is Authenticated: {request.user.is_authenticated if request.user else False}")
+        logger.info("="*80)
 
+        user = request.user
+
+        # Only DBA and admin can perform actions on requests
+        if user.role not in ['admin', 'dba']:
+            logger.warning(f"❌ User {user.email} with role {user.role} attempted to perform action")
+            return Response({
+                'success': False,
+                'error': 'Only admin and DBA can perform actions on requests'
+            }, status=status.HTTP_403_FORBIDDEN)
+
+        try:
+            request_entry = Request.objects.get(id=request_id)
+        except Request.DoesNotExist:
+            return Response({
+                'success': False,
+                'error': 'Request not found'
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        action = request.data.get('action')
+        notes = request.data.get('notes', '')
+
+        # Add detailed logging
+        logger.info("="*80)
+        logger.info(f"📋 REQUEST ACTION HANDLER")
+        logger.info("="*80)
+        logger.info(f"Request ID: {request_id}")
+        logger.info(f"Action: {action}")
+        logger.info(f"Request Type: {request_entry.request_type}")
+        logger.info(f"User: {user.email}")
+        logger.info(f"Notes: {notes if notes else '(none)'}")
+        logger.info("="*80)
+
+        if not action:
+            return Response({
+                'success': False,
+                'error': 'Action is required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        from django.utils import timezone
+
+        if action == 'accept' and request_entry.request_type == 'database_access':
+            # Handle EBS responsibility assignment for database_access requests
+            try:
+                # Parse the request description to extract details
+                description = request_entry.description
+
+                # Extract user email/username
+                user_email = None
+                ebs_username = None
+                if 'User:' in description:
+                    user_line = description.split('User:')[1].split('\n')[0].strip()
+                    # Format: "Name (email)"
+                    if '(' in user_line and ')' in user_line:
+                        user_email = user_line.split('(')[1].split(')')[0].strip()
+
+                # Extract responsibility key
+                resp_key = None
+                if 'Key:' in description:
+                    resp_key = description.split('Key:')[1].split('\n')[0].strip()
+
+                # Extract application short name
+                # Look for "App Short Name:" first (new format), fallback to "Application:" (old format)
+                app_short_name = None
+                app_full_name = None
+                if 'App Short Name:' in description:
+                    app_short_name = description.split('App Short Name:')[1].split('\n')[0].strip()
+                elif 'Application:' in description:
+                    # Old format - we have the full application name, need to query for short name
+                    app_full_name = description.split('Application:')[1].split('\n')[0].strip()
+
+                # Extract security group (default to STANDARD if not found)
+                security_group = 'STANDARD'
+                if 'Security Group:' in description:
+                    security_group = description.split('Security Group:')[1].split('\n')[0].strip()
+
+                # Extract database instance
+                database_name = None
+                if 'Database:' in description:
+                    database_name = description.split('Database:')[1].split('\n')[0].split()[0].strip()
+
+                # Get database connection to query for missing information
+                try:
+                    db = Database.objects.get(db_name=database_name)
+
+                    # Create Oracle connection
+                    import cx_Oracle
+                    dsn = cx_Oracle.makedsn(
+                        db.db_hostname,
+                        db.port,
+                        service_name=db.service_name
+                    )
+                    connection = cx_Oracle.connect(
+                        user=db.apps_username,
+                        password=db.apps_password,
+                        dsn=dsn
+                    )
+                    cursor = connection.cursor()
+
+                    try:
+                        # 1. Query EBS username from email if not already found
+                        if user_email and not ebs_username:
+                            logger.info(f"🔍 Querying Oracle to find EBS username for email: {user_email}")
+                            username_query = """
+                                SELECT user_name
+                                FROM apps.fnd_user
+                                WHERE UPPER(email_address) = UPPER(:email)
+                                AND ROWNUM = 1
+                            """
+                            cursor.execute(username_query, {'email': user_email})
+                            result = cursor.fetchone()
+
+                            if result:
+                                ebs_username = result[0]
+                                logger.info(f"✅ Found EBS username: {ebs_username}")
+                            else:
+                                logger.error(f"❌ Could not find EBS username for email: {user_email}")
+
+                        # 2. Query application_short_name if we only have the full application name
+                        if app_full_name and not app_short_name and resp_key:
+                            logger.info(f"⚠️  Only have full application name: {app_full_name}")
+                            logger.info(f"🔍 Querying Oracle to find application_short_name for responsibility: {resp_key}")
+
+                            app_query = """
+                                SELECT fa.application_short_name
+                                FROM apps.fnd_responsibility_vl fr
+                                JOIN apps.fnd_application fa ON fr.application_id = fa.application_id
+                                WHERE fr.responsibility_key = :resp_key
+                                AND fr.end_date IS NULL
+                                AND ROWNUM = 1
+                            """
+                            cursor.execute(app_query, {'resp_key': resp_key})
+                            result = cursor.fetchone()
+
+                            if result:
+                                app_short_name = result[0]
+                                logger.info(f"✅ Found application_short_name: {app_short_name}")
+                            else:
+                                logger.error(f"❌ Could not find application_short_name for responsibility key: {resp_key}")
+                    finally:
+                        cursor.close()
+                        connection.close()
+
+                except Exception as e:
+                    logger.error(f"❌ Error querying Oracle for missing information: {str(e)}")
+                    logger.error(traceback.format_exc())
+
+                # Extract access period
+                start_date = request_entry.access_from_date if hasattr(request_entry, 'access_from_date') and request_entry.access_from_date else timezone.now().date()
+                end_date = request_entry.access_to_date if hasattr(request_entry, 'access_to_date') and request_entry.access_to_date else None
+
+                logger.info("")
+                logger.info("="*80)
+                logger.info("📋 EXTRACTED VALUES FROM REQUEST")
+                logger.info("="*80)
+                logger.info(f"Request ID: {request_entry.id}")
+                logger.info(f"EBS Username: {ebs_username}")
+                logger.info(f"Responsibility Key: {resp_key}")
+                logger.info(f"Application Short Name (RESP_APP): {app_short_name}")
+                logger.info(f"Security Group: {security_group}")
+                logger.info(f"Database Name: {database_name}")
+                logger.info(f"Start Date: {start_date}")
+                logger.info(f"End Date: {end_date}")
+                logger.info("="*80)
+
+                if not all([ebs_username, resp_key, app_short_name, database_name]):
+                    return Response({
+                        'success': False,
+                        'error': f'Missing required information. Username: {ebs_username}, Resp Key: {resp_key}, App: {app_short_name}, DB: {database_name}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
+                # Get the database connection
+                try:
+                    db = Database.objects.get(db_name=database_name)
+                    logger.info("")
+                    logger.info("="*80)
+                    logger.info("🗄️ DATABASE CONFIGURATION")
+                    logger.info("="*80)
+                    logger.info(f"Database Name: {db.db_name}")
+                    logger.info(f"DB Hostname: {db.db_hostname}")
+                    logger.info(f"Application Hostname: {db.application_hostname}")
+                    logger.info(f"Port: {db.port}")
+                    logger.info(f"Service Name: {db.service_name}")
+                    logger.info(f"SSH Port: {db.ssh_port or 22}")
+                    logger.info(f"OS Username: {db.os_user_name}")
+                    logger.info(f"OS Password: {'***SET***' if db.os_user_password else 'NOT SET'}")
+                    logger.info(f"Apps Username: {db.apps_username}")
+                    logger.info(f"Apps Password: {'***SET***' if db.apps_password else 'NOT SET'}")
+                    logger.info(f"Path of EBSapps.env: {db.path_of_ebsapps_env or 'NOT SET'}")
+                    logger.info("="*80)
+                except Database.DoesNotExist:
+                    return Response({
+                        'success': False,
+                        'error': f'Database {database_name} not found'
+                    }, status=status.HTTP_404_NOT_FOUND)
+
+                # Execute the responsibility assignment via application tier
+                try:
+                    logger.info("="*80)
+                    logger.info("🚀 STARTING RESPONSIBILITY ASSIGNMENT")
+                    logger.info("="*80)
+
+                    # Get SSH credentials for application operations
+                    logger.info("STEP 1: Getting SSH credentials")
+                    try:
+                        ssh_creds = get_ssh_credentials(db, operation_type='application')
+                    except Exception as e:
+                        logger.error(f"❌ Error getting SSH credentials: {str(e)}")
+                        return Response({
+                            'success': False,
+                            'error': f'SSH configuration error: {str(e)}'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+
+                    # Validate hostname
+                    hostname = ssh_creds['hostname']
+                    if not hostname:
+                        logger.error("❌ No application hostname configured!")
+                        return Response({
+                            'success': False,
+                            'error': 'Application hostname not configured for this database'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+
+                    # Validate credentials
+                    if not ssh_creds['ssh_username'] or not ssh_creds['ssh_password']:
+                        logger.error("❌ SSH credentials not configured!")
+                        return Response({
+                            'success': False,
+                            'error': 'SSH credentials not configured. Please provide either OS user credentials or Application user credentials for direct login.'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+
+                    logger.info(f"  📍 Hostname: {hostname}")
+                    logger.info(f"  👤 SSH Username: {ssh_creds['ssh_username']}")
+                    logger.info(f"  🔐 SSH Password: {'*' * len(ssh_creds['ssh_password'])}")
+                    logger.info(f"  🔌 SSH Port: {ssh_creds['ssh_port']}")
+                    logger.info(f"  🔄 Mode: {'TKD (sudo su)' if ssh_creds['needs_sudo_su'] else 'TEST (direct login)'}")
+                    if ssh_creds['needs_sudo_su']:
+                        logger.info(f"  🎯 Target User: {ssh_creds['target_user']}")
+
+                    logger.info("")
+                    logger.info("STEP 2: Establishing SSH connection...")
+                    logger.info(f"  Connecting to {hostname}:{ssh_creds['ssh_port']} as {ssh_creds['ssh_username']}")
+
+                    # SSH connection to application tier
+                    ssh = paramiko.SSHClient()
+                    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+
+                    ssh.connect(
+                        hostname=hostname,
+                        port=ssh_creds['ssh_port'],
+                        username=ssh_creds['ssh_username'],
+                        password=ssh_creds['ssh_password'],
+                        timeout=15
+                    )
+
+                    logger.info("✅ SSH connection established successfully!")
+                    logger.info("")
+
+                    # Prepare the SQL*Plus script
+                    end_date_sql = f"TO_DATE('{end_date.strftime('%Y-%m-%d')}', 'YYYY-MM-DD')" if end_date else 'NULL'
+                    start_date_sql = f"TO_DATE('{start_date.strftime('%Y-%m-%d')}', 'YYYY-MM-DD')"
+
+                    sql_script = f"""
+SET SERVEROUTPUT ON SIZE 1000000
+SET ECHO OFF
+SET FEEDBACK OFF
+WHENEVER SQLERROR EXIT SQL.SQLCODE
+WHENEVER OSERROR EXIT FAILURE
+
+BEGIN
+   fnd_user_pkg.addresp(
+      username       => '{ebs_username}',
+      resp_app       => '{app_short_name}',
+      resp_key       => '{resp_key}',
+      security_group => '{security_group}',
+      description    => 'Added via DB GENIE - Request #{request_entry.id}',
+      start_date     => {start_date_sql},
+      end_date       => {end_date_sql}
+   );
+   COMMIT;
+   DBMS_OUTPUT.put_line('SUCCESS: Responsibility added to user {ebs_username}');
+EXCEPTION
+   WHEN OTHERS THEN
+      DBMS_OUTPUT.put_line('ERROR: ' || SQLERRM);
+      ROLLBACK;
+      RAISE;
+END;
+/
+EXIT;
+"""
+
+                    logger.info("="*80)
+                    logger.info("📄 SQL SCRIPT TO BE EXECUTED")
+                    logger.info("="*80)
+                    logger.info(sql_script)
+                    logger.info("="*80)
+
+                    # Execute via SQL*Plus
+                    # Use apps credentials for EBS operations
+                    logger.info("STEP 3: Preparing SQL*Plus execution")
+                    apps_user = db.apps_username or 'apps'
+                    apps_pass = db.apps_password
+                    db_host = db.db_hostname or hostname
+                    db_port = db.port or 1521
+                    db_service = db.service_name or db.db_name
+
+                    logger.info(f"  👤 Apps Username: {apps_user}")
+                    logger.info(f"  🔐 Apps Password: {'*' * len(apps_pass) if apps_pass else 'NOT SET'}")
+                    logger.info(f"  📍 DB Host: {db_host}")
+                    logger.info(f"  🔌 DB Port: {db_port}")
+                    logger.info(f"  🗄️ Service Name: {db_service}")
+
+                    if not apps_pass:
+                        logger.error("❌ Apps password not configured!")
+                        return Response({
+                            'success': False,
+                            'error': 'Apps password not configured for this database'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+
+                    logger.info("")
+                    logger.info("STEP 4: Validating application user configuration")
+                    # Validate application user
+                    app_user = ssh_creds['target_user'] if ssh_creds['needs_sudo_su'] else ssh_creds['ssh_username']
+                    if not app_user:
+                        logger.error("❌ Application user not configured!")
+                        return Response({
+                            'success': False,
+                            'error': 'Application user (e.g., apebprj2, aoebpr1) not configured for this database. Please update the database settings.'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+
+                    logger.info(f"  👤 Application User: {app_user}")
+                    logger.info(f"  📁 EBS Environment Path: {db.path_of_ebsapps_env or 'Not configured'}")
+                    if ssh_creds['needs_sudo_su']:
+                        logger.info(f"  🔄 TKD Mode: Will use sudo su to switch from {ssh_creds['ssh_username']} to {app_user}")
+                    else:
+                        logger.info(f"  ✅ TEST Mode: Already logged in as {app_user} (direct login)")
+
+                    # Create a temporary SQL file on the remote server using heredoc
+                    import uuid
+                    temp_sql_filename = f"/tmp/dbgenie_resp_{uuid.uuid4().hex[:8]}.sql"
+
+                    logger.info("")
+                    logger.info(f"STEP 5: Creating temporary SQL file on remote server")
+                    logger.info(f"  📄 Filename: {temp_sql_filename}")
+
+                    # Use heredoc to create the SQL file - this is more reliable than echo with complex scripts
+                    create_file_cmd = f"""cat > {temp_sql_filename} << 'EOFDBGENIE'
+{sql_script}
+EOFDBGENIE"""
+
+                    # Execute the heredoc command to create the file
+                    logger.info("  📤 Uploading SQL script...")
+                    try:
+                        stdin, stdout, stderr = ssh.exec_command(create_file_cmd, timeout=10)
+                        exit_status = stdout.channel.recv_exit_status()  # Wait for completion
+                        logger.info(f"  Exit status: {exit_status}")
+
+                        create_error = stderr.read().decode('utf-8')
+                        if create_error:
+                            logger.error(f"  ❌ Error creating SQL file: {create_error}")
+                            ssh.close()
+                            return Response({
+                                'success': False,
+                                'error': f'Failed to create SQL file on server: {create_error}'
+                            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+                        logger.info("  ✅ SQL file created successfully")
+                    except Exception as file_error:
+                        logger.error(f"  ❌ Exception creating SQL file: {str(file_error)}")
+                        ssh.close()
+                        return Response({
+                            'success': False,
+                            'error': f'Failed to create SQL file: {str(file_error)}'
+                        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+                    # SQL*Plus will be available after sourcing the EBS environment file
+                    logger.info("")
+                    logger.info("STEP 5.5: Preparing to execute SQL*Plus as application user")
+
+                    # Get the EBS environment file path
+                    ebs_env_path = db.path_of_ebsapps_env or ''
+
+                    # Create shell script that sources EBS environment and then runs sqlplus
+                    # The 'r' was being interpreted as a command, not stdin input for interactive prompt
+                    # Instead, we need to explicitly source the EBS environment file with 'run' argument
+                    if ebs_env_path:
+                        # Source the specific EBS environment file
+                        shell_script = f"""
+# Source the EBS environment file
+if [ -f "{ebs_env_path}" ]; then
+    . "{ebs_env_path}" run
+else
+    echo "ERROR: EBS environment file not found at {ebs_env_path}"
+    exit 1
+fi
+
+# Verify sqlplus is available
+if ! command -v sqlplus > /dev/null 2>&1; then
+    echo "ERROR: sqlplus command not found after sourcing EBS environment"
+    exit 1
+fi
+
+# Execute SQL*Plus
+sqlplus -S {apps_user}/{apps_pass}@{db_host}:{db_port}/{db_service} @{temp_sql_filename}
+exit
+"""
+                    else:
+                        # Try common EBS environment file locations
+                        shell_script = f"""
+# Try to source EBS environment from common locations
+EBS_ENV_FOUND=false
+for ENV_PATH in "$HOME/EBSapps.env" "/u01/install/APPS/EBSapps.env" "$HOME/apps.env"; do
+    if [ -f "$ENV_PATH" ]; then
+        echo "Sourcing EBS environment from: $ENV_PATH"
+        . "$ENV_PATH" run 2>/dev/null || . "$ENV_PATH" 2>/dev/null
+        EBS_ENV_FOUND=true
+        break
+    fi
+done
+
+if [ "$EBS_ENV_FOUND" = "false" ]; then
+    echo "ERROR: Could not find EBS environment file. Please configure path_of_ebsapps_env in database settings."
+    exit 1
+fi
+
+# Verify sqlplus is available
+if ! command -v sqlplus > /dev/null 2>&1; then
+    echo "ERROR: sqlplus command not found after sourcing EBS environment"
+    exit 1
+fi
+
+# Execute SQL*Plus
+sqlplus -S {apps_user}/{apps_pass}@{db_host}:{db_port}/{db_service} @{temp_sql_filename}
+exit
+"""
+
+                    logger.info("")
+                    logger.info("STEP 6: Executing SQL*Plus command")
+
+                    # Execute command based on mode
+                    try:
+                        if ssh_creds['needs_sudo_su']:
+                            # TKD Mode: sudo su to switch to app user, then run script
+                            # Use sudo su -c to run the shell script directly, avoiding interactive prompts
+                            logger.info(f"  🔄 TKD Mode: Using sudo su")
+                            logger.info(f"  📝 Shell script to execute:")
+                            logger.info(shell_script)
+
+                            # Create a wrapper script that handles the sudo su and runs our script
+                            # Using sudo su with -c option to run command directly, or using heredoc
+                            # First, create the script file on the server
+                            import uuid
+                            temp_script_filename = f"/tmp/dbgenie_script_{uuid.uuid4().hex[:8]}.sh"
+
+                            create_script_cmd = f"""cat > {temp_script_filename} << 'EOFSCRIPT'
+{shell_script}
+EOFSCRIPT
+chmod +x {temp_script_filename}"""
+
+                            logger.info(f"  📄 Creating temporary script: {temp_script_filename}")
+                            stdin, stdout, stderr = ssh.exec_command(create_script_cmd, timeout=10)
+                            stdout.channel.recv_exit_status()
+
+                            # Now execute the script as the app user using sudo
+                            # Using sudo -u instead of sudo su - to avoid interactive login shell issues
+                            full_cmd = f"sudo -u {app_user} bash {temp_script_filename}"
+                            logger.info(f"  📝 Command: {full_cmd}")
+                            logger.info(f"  ℹ️  Using sudo -u to run script directly as {app_user}")
+
+                            logger.info("  🔄 Executing command...")
+                            stdin, stdout, stderr = ssh.exec_command(full_cmd, timeout=90, get_pty=True)
+
+                            # Send sudo password if prompted
+                            import time
+                            time.sleep(0.5)  # Brief wait to see if password is needed
+                            stdin.write(f"{ssh_creds['ssh_password']}\n")
+                            stdin.flush()
+                            stdin.channel.shutdown_write()
+
+                            # Read output
+                            output = stdout.read().decode('utf-8', errors='ignore')
+                            error_output = stderr.read().decode('utf-8', errors='ignore')
+                            exit_status = stdout.channel.recv_exit_status()
+
+                            # Clean up the temporary script
+                            ssh.exec_command(f"rm -f {temp_script_filename}")
+                            logger.info(f"  🗑️ Removed temporary script: {temp_script_filename}")
+
+                        else:
+                            # TEST Mode: Direct execution (already logged in as app user)
+                            logger.info(f"  ✅ TEST Mode: Direct execution as {app_user}")
+                            logger.info(f"  📝 Shell script to execute:")
+                            logger.info(shell_script)
+
+                            logger.info("  🔄 Executing command...")
+                            stdin, stdout, stderr = ssh.exec_command(shell_script, timeout=90)
+                            stdin.channel.shutdown_write()
+
+                            # Read output
+                            output = stdout.read().decode('utf-8', errors='ignore')
+                            error_output = stderr.read().decode('utf-8', errors='ignore')
+                            exit_status = stdout.channel.recv_exit_status()
+
+                        # Log output information
+                        logger.info("  📖 Output received")
+                        logger.info(f"  ✅ Command completed with exit status: {exit_status}")
+                        logger.info(f"  📊 Output length: {len(output)} characters")
+                        logger.info(f"  📊 Error output length: {len(error_output)} characters")
+
+                    except Exception as exec_error:
+                        logger.error(f"  ❌ Exception during SQL*Plus execution: {str(exec_error)}")
+                        logger.error(f"  📋 Full traceback:")
+                        logger.error(traceback.format_exc())
+                        # Clean up before returning error
+                        try:
+                            cleanup_cmd = f"rm -f {temp_sql_filename}"
+                            ssh.exec_command(cleanup_cmd)
+                        except:
+                            pass
+                        ssh.close()
+                        return Response({
+                            'success': False,
+                            'error': f'Failed to execute SQL*Plus: {str(exec_error)}'
+                        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+                    logger.info("")
+                    logger.info("STEP 7: Cleaning up")
+                    # Clean up the temporary SQL file
+                    cleanup_cmd = f"rm -f {temp_sql_filename}"
+                    ssh.exec_command(cleanup_cmd)
+                    logger.info(f"  🗑️ Removed temporary file: {temp_sql_filename}")
+
+                    ssh.close()
+                    logger.info("  🔌 SSH connection closed")
+
+                    logger.info("")
+                    logger.info("STEP 8: Analyzing results")
+                    logger.info("="*80)
+                    logger.info(f"Exit Status: {exit_status}")
+                    logger.info("="*80)
+                    logger.info("SQL*Plus STDOUT:")
+                    logger.info("-"*80)
+                    if output:
+                        for i, line in enumerate(output.split('\n'), 1):
+                            logger.info(f"  {i:3d}: {line}")
+                    else:
+                        logger.info("  (empty)")
+                    logger.info("-"*80)
+                    if error_output:
+                        logger.info("SQL*Plus STDERR:")
+                        logger.info("-"*80)
+                        for i, line in enumerate(error_output.split('\n'), 1):
+                            logger.error(f"  {i:3d}: {line}")
+                        logger.info("-"*80)
+
+                    # Check for common errors
+                    logger.info("")
+                    logger.info("🔍 Checking for specific error patterns...")
+                    if 'sqlplus: command not found' in output or 'sqlplus: command not found' in error_output:
+                        logger.error("❌ SQL*Plus command not found!")
+                        return Response({
+                            'success': False,
+                            'error': 'SQL*Plus not found. Please ensure the EBS environment path is configured correctly in the database settings.'
+                        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+                    if 'ORA-01017' in output or 'invalid username/password' in output.lower():
+                        return Response({
+                            'success': False,
+                            'error': 'Invalid Apps username or password. Please verify the Apps credentials in database settings.'
+                        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+                    if 'ORA-12154' in output or 'could not resolve' in output.lower():
+                        return Response({
+                            'success': False,
+                            'error': f'Cannot connect to database. Please verify the database hostname ({db_host}), port ({db_port}), and service name ({db_service}).'
+                        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+                    # Check if successful
+                    if 'SUCCESS' in output and 'ERROR' not in output:
+                        request_entry.status = 'completed'
+                        request_entry.resolved_by = user
+                        request_entry.resolved_at = timezone.now()
+                        message = f'Responsibility assigned successfully to {ebs_username} by {user.full_name}'
+                        logger.info(f"✅ Responsibility assignment successful for {ebs_username}")
+
+                        # Send notification to the developer who made the request
+                        try:
+                            notification_message = f"Your request '{request_entry.title}' has been APPROVED by {user.full_name}. The responsibility has been successfully assigned."
+                            if notes:
+                                notification_message += f"\n\nDBA Notes: {notes}"
+
+                            # Use email as client_name for individual user notification
+                            user_email = request_entry.user.email
+                            logger.info(f"📧 Creating approval notification for responsibility assignment:")
+                            logger.info(f"   Target User Email: {user_email}")
+                            logger.info(f"   Message: {notification_message[:100]}...")
+
+                            DBAUpdate.objects.create(
+                                client_name=f"USER:{user_email}",  # Individual user notification
+                                instance_name=request_entry.title[:100],  # Truncate if too long
+                                update_type='resolved',
+                                message=notification_message,
+                                sent_by=user
+                            )
+                            logger.info(f"✅ Approval notification created successfully for {user_email}")
+                        except Exception as notif_error:
+                            logger.error(f"❌ Failed to send approval notification: {str(notif_error)}")
+                            logger.error(traceback.format_exc())
+
+                        # Save and return success response
+                        request_entry.save()
+                        return Response({
+                            'success': True,
+                            'message': message,
+                            'request': {
+                                'id': request_entry.id,
+                                'status': request_entry.status,
+                                'resolved_by': user.full_name,
+                                'resolved_at': request_entry.resolved_at.isoformat() if request_entry.resolved_at else None
+                            }
+                        })
+                    else:
+                        # Build comprehensive error message
+                        error_parts = []
+                        if 'ERROR' in output:
+                            error_parts.append(f"Output: {output}")
+                        if error_output:
+                            error_parts.append(f"Stderr: {error_output}")
+                        if not error_parts:
+                            if output:
+                                error_parts.append(f"Command output (no SUCCESS marker): {output}")
+                            else:
+                                error_parts.append(f"No output received. Exit status: {exit_status}. This may indicate: 1) SQL*Plus failed to start, 2) Environment not sourced correctly, 3) Connection string is invalid")
+
+                        error_msg = " | ".join(error_parts)
+                        logger.error(f"❌ Responsibility assignment failed: {error_msg}")
+                        return Response({
+                            'success': False,
+                            'error': f'Failed to assign responsibility: {error_msg}'
+                        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+                except paramiko.AuthenticationException as auth_error:
+                    logger.error("="*80)
+                    logger.error(f"❌ SSH AUTHENTICATION FAILED: {str(auth_error)}")
+                    logger.error("="*80)
+                    logger.error("Possible causes:")
+                    logger.error("  1. Incorrect OS username or password")
+                    logger.error("  2. SSH key authentication required but not configured")
+                    logger.error("  3. User account locked or disabled")
+                    logger.error(f"Attempted connection: {db.os_user_name}@{hostname}")
+                    return Response({
+                        'success': False,
+                        'error': f'SSH authentication failed. Please verify OS username ({db.os_user_name}) and password in database settings. Error: {str(auth_error)}'
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+                except paramiko.SSHException as ssh_error:
+                    logger.error("="*80)
+                    logger.error(f"❌ SSH CONNECTION ERROR: {str(ssh_error)}")
+                    logger.error("="*80)
+                    logger.error("Possible causes:")
+                    logger.error("  1. SSH service not running on remote host")
+                    logger.error("  2. Firewall blocking SSH port 22")
+                    logger.error("  3. Remote host forcibly closed connection")
+                    logger.error("  4. Network connectivity issues")
+                    logger.error(f"Attempted connection: {hostname}:22")
+                    return Response({
+                        'success': False,
+                        'error': f'SSH connection failed to {hostname}:22. Please verify the hostname is correct and SSH service is running. Error: {str(ssh_error)}'
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+                except Exception as ssh_error:
+                    logger.error("="*80)
+                    logger.error(f"❌ UNEXPECTED ERROR: {str(ssh_error)}")
+                    logger.error("="*80)
+                    logger.error(traceback.format_exc())
+                    return Response({
+                        'success': False,
+                        'error': f'Failed to execute responsibility assignment: {str(ssh_error)}'
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+            except Exception as e:
+                logger.error(f"Error in responsibility assignment: {str(e)}")
+                return Response({
+                    'success': False,
+                    'error': f'Failed to process responsibility assignment: {str(e)}'
+                }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        elif action == 'accept' and request_entry.request_type != 'database_access':
+            # Handle bounce requests for various services
+            # Simple approval - just updates status, no command execution
+            logger.info(f"🔄 Approving bounce request for service: {request_entry.request_type}")
+            logger.info(f"📋 Request title: {request_entry.title}")
+
+            try:
+                # Mark request as completed
+                request_entry.status = 'completed'
+                request_entry.resolved_by = user
+                request_entry.resolved_at = timezone.now()
+                request_entry.save()
+
+                message = f'Bounce request approved by {user.full_name}'
+                notification_message = f"Your request '{request_entry.title}' has been APPROVED by {user.full_name}."
+
+                if notes:
+                    notification_message += f"\n\nDBA Notes: {notes}"
+
+                # Send notification to requester
+                try:
+                    DBAUpdate.objects.create(
+                        client_name=f"USER:{request_entry.user.email}",
+                        instance_name=request_entry.title[:100],
+                        update_type='resolved',
+                        message=notification_message,
+                        sent_by=user
+                    )
+                    logger.info(f"✅ Notification sent to {request_entry.user.email}")
+                except Exception as notif_error:
+                    logger.error(f"Failed to send notification: {str(notif_error)}")
+
+                return Response({
+                    'success': True,
+                    'message': message,
+                    'request': {
+                        'id': request_entry.id,
+                        'status': request_entry.status,
+                        'resolved_by': user.full_name,
+                        'resolved_at': request_entry.resolved_at.isoformat() if request_entry.resolved_at else None
+                    }
+                })
+
+            except Exception as e:
+                logger.error(f"❌ Error processing bounce request: {str(e)}")
+                logger.error(traceback.format_exc())
+                return Response({
+                    'success': False,
+                    'error': f'Failed to process bounce request: {str(e)}'
+                }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        elif action == 'dismiss':
+            # Handle dismissing completed or rejected requests
+            logger.info(f"🗑️ Dismissing request: {request_entry.id}")
+
+            if request_entry.status not in ['completed', 'rejected']:
+                return Response({
+                    'success': False,
+                    'error': 'Only completed or rejected requests can be dismissed'
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            # Soft delete by marking as dismissed (you can add a dismissed field) or hard delete
+            request_entry.delete()
+            logger.info(f"✅ Request {request_entry.id} dismissed successfully")
+
+            return Response({
+                'success': True,
+                'message': f'Request dismissed successfully'
+            })
+
+        elif action == 'reject':
+            # Handle rejecting requests
+            logger.info(f"❌ Rejecting request: {request_entry.id}")
+
+            request_entry.status = 'rejected'
+            request_entry.resolved_by = user
+            request_entry.resolved_at = timezone.now()
+            request_entry.save()
+
+            # Send notification to requester
+            try:
+                notification_message = f"Your request '{request_entry.title}' has been REJECTED by {user.full_name}."
+                if notes:
+                    notification_message += f"\n\nReason: {notes}"
+
+                DBAUpdate.objects.create(
+                    client_name=f"USER:{request_entry.user.email}",
+                    instance_name=request_entry.title[:100],
+                    update_type='rejected',
+                    message=notification_message,
+                    sent_by=user
+                )
+                logger.info(f"✅ Rejection notification sent to {request_entry.user.email}")
+            except Exception as notif_error:
+                logger.error(f"Failed to send rejection notification: {str(notif_error)}")
+
+            return Response({
+                'success': True,
+                'message': f'Request rejected successfully',
+                'request': {
+                    'id': request_entry.id,
+                    'status': request_entry.status,
+                    'resolved_by': user.full_name,
+                    'resolved_at': request_entry.resolved_at.isoformat() if request_entry.resolved_at else None
+                }
+            })
+
+        else:
+            return Response({
+                'success': False,
+                'error': f'Unknown action: {action}'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+    except Exception as e:
+        logger.error(f"Unexpected error in request_action: {str(e)}")
+        logger.error(traceback.format_exc())
+        return Response({
+            'success': False,
+            'error': f'An unexpected error occurred: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
@@ -2147,64 +3078,83 @@ def fetch_alert_logs_view(request):
                 'error': 'Alert log path is not configured for this database'
             }, status=status.HTTP_400_BAD_REQUEST)
         
-        # Check if SSH credentials are configured
-        if not all([database.db_hostname, database.os_user_name, database.os_user_password]):
-            logger.warning(f"SSH credentials missing for database {database.db_name}")
-            logger.info(f"DB hostname: {database.db_hostname}, OS user: {database.os_user_name}, Password: {'***' if database.os_user_password else 'None'}")
+        # Get SSH credentials using helper function (database operation type)
+        try:
+            ssh_creds = get_ssh_credentials(database, operation_type='database')
+        except Exception as e:
+            logger.error(f"Error getting SSH credentials: {str(e)}")
             return Response({
                 'success': False,
-                'error': 'SSH credentials (hostname, username, password) are not configured for this database'
+                'error': f'SSH configuration error: {str(e)}'
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Check if we have a database user to switch to
-        if not database.db_user and not database.application_user:
-            logger.warning(f"No database user configured for database {database.db_name}")
+        # Validate credentials
+        if not ssh_creds['hostname']:
+            logger.warning(f"DB hostname not configured for database {database.db_name}")
             return Response({
                 'success': False,
-                'error': 'Database user (db_user or application_user) is not configured for this database'
+                'error': 'DB hostname is not configured for this database'
             }, status=status.HTTP_400_BAD_REQUEST)
-        
+
+        if not ssh_creds['ssh_username'] or not ssh_creds['ssh_password']:
+            logger.warning(f"SSH credentials missing for database {database.db_name}")
+            return Response({
+                'success': False,
+                'error': 'SSH credentials are not configured. Please provide either OS user credentials or DB user credentials for direct login.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
         logger.info(f"Starting SSH connection to fetch alert logs...")
         logger.info(f"Database: {database.db_name}")
         logger.info(f"Alert log path: {database.alert_log_path}")
-        logger.info(f"SSH Host: {database.db_hostname}")
-        logger.info(f"SSH User: {database.os_user_name}")
+        logger.info(f"SSH Host: {ssh_creds['hostname']}")
+        logger.info(f"SSH User: {ssh_creds['ssh_username']}")
+        logger.info(f"SSH Mode: {'TKD (sudo su)' if ssh_creds['needs_sudo_su'] else 'TEST (direct login)'}")
         logger.info(f"Lines to fetch: {lines}")
-        
+
         try:
             # Establish SSH connection
             logger.info("Creating SSH client...")
             ssh_client = paramiko.SSHClient()
             ssh_client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            
+
             # Connect with SSH credentials
-            ssh_port = database.ssh_port if database.ssh_port else 22
-            logger.info(f"Connecting to {database.db_hostname}:{ssh_port} as {database.os_user_name}")
-            
+            logger.info(f"Connecting to {ssh_creds['hostname']}:{ssh_creds['ssh_port']} as {ssh_creds['ssh_username']}")
+
             ssh_client.connect(
-                hostname=database.db_hostname,
-                port=ssh_port,
-                username=database.os_user_name,
-                password=database.os_user_password,
+                hostname=ssh_creds['hostname'],
+                port=ssh_creds['ssh_port'],
+                username=ssh_creds['ssh_username'],
+                password=ssh_creds['ssh_password'],
                 allow_agent=False,
                 look_for_keys=False,
                 timeout=30
             )
-            
+
             logger.info(f"SSH connection established successfully")
-            
-            # Based on your login pattern: SSH as mushah -> sudo su - [db_user] -> tail command
-            # Use sudo su to switch to the database user, then execute tail
-            db_user = database.db_user if database.db_user else database.application_user
-            logger.info(f"Using DB user: {db_user} (db_user: {database.db_user}, application_user: {database.application_user})")
-            combined_command = f"sudo su - {db_user} -c 'tail -n {lines} {database.alert_log_path}'"
-            logger.info(f"Executing combined command: {combined_command}")
-            
-            stdin, stdout, stderr = ssh_client.exec_command(combined_command, get_pty=True)
-            
-            # Send the sudo password
-            stdin.write(f"{database.os_user_password}\n")
-            stdin.flush()
+
+            # Build tail command
+            tail_cmd = f"tail -n {lines} {database.alert_log_path}"
+
+            # Build full command with or without sudo su based on mode
+            if ssh_creds['needs_sudo_su']:
+                # TKD Mode: sudo su to db_user
+                db_user = ssh_creds['target_user']
+                logger.info(f"TKD Mode: Using sudo su to switch to {db_user}")
+                combined_command = f"sudo su - {db_user} -c '{tail_cmd}'"
+                logger.info(f"Executing command: {combined_command}")
+
+                stdin, stdout, stderr = ssh_client.exec_command(combined_command, get_pty=True)
+
+                # Send the sudo password
+                stdin.write(f"{ssh_creds['ssh_password']}\n")
+                stdin.flush()
+            else:
+                # TEST Mode: Direct execution (already logged in as db_user)
+                logger.info(f"TEST Mode: Direct execution as {ssh_creds['ssh_username']}")
+                combined_command = tail_cmd
+                logger.info(f"Executing command: {combined_command}")
+
+                stdin, stdout, stderr = ssh_client.exec_command(combined_command)
             
             # Wait for command to complete
             logger.info("Waiting for command execution...")
@@ -2229,11 +3179,15 @@ def fetch_alert_logs_view(request):
             
             # Clean up the output (remove any sudo prompts or password echoes)
             if raw_output:
-                alert_log_lines = [
-                    line for line in raw_output.split('\n') 
-                    if not line.strip().startswith("[sudo] password for") 
-                    and database.os_user_password not in line
-                ]
+                alert_log_lines = []
+                for line in raw_output.split('\n'):
+                    # Skip sudo password prompts
+                    if line.strip().startswith("[sudo] password for"):
+                        continue
+                    # Skip lines containing the password (only if password is set and non-empty)
+                    if database.os_user_password and database.os_user_password in line:
+                        continue
+                    alert_log_lines.append(line)
                 alert_log_content = '\n'.join(alert_log_lines).strip()
                 logger.info(f"Cleaned content length: {len(alert_log_content)} characters")
             else:
@@ -2730,13 +3684,25 @@ def download_log_file_content(request_id, database, progress_callback=None):
 
         print(f"✅ Got full path from Oracle: {full_remote_path}")
 
-        # Step 2: Connect as main user then switch to application user
+        # Step 2: Connect - use OS user (TKD mode) or application user directly (TEST mode)
         print(f"🔐 === STEP 2: SSH CONNECTION SETUP ===")
 
         ssh_host = database.application_hostname
         ssh_port = database.ssh_port if database.ssh_port else 22  # Use SSH port, not DB port
-        ssh_user = database.os_user_name  # Use the configured OS user
-        ssh_pass = database.os_user_password  # Use the configured OS password
+
+        # Check if OS user credentials exist (TKD mode) or use application user directly (TEST mode)
+        if database.os_user_name and database.os_user_password:
+            # TKD Mode: SSH as OS user, then sudo to application user
+            ssh_user = database.os_user_name
+            ssh_pass = database.os_user_password
+            needs_sudo = True
+            print(f"🔧 Mode: TKD (will sudo to {database.application_user})")
+        else:
+            # TEST Mode: SSH directly as application user
+            ssh_user = database.application_user
+            ssh_pass = database.application_user_password
+            needs_sudo = False
+            print(f"🔧 Mode: TEST (direct login as {ssh_user})")
 
         print(f"🌐 SSH Host: {ssh_host}")
         print(f"🔢 SSH Port: {ssh_port} (SSH port)")
@@ -2760,7 +3726,7 @@ def download_log_file_content(request_id, database, progress_callback=None):
         print(f"✅ SSH connection established")
         update_progress("Connected! Copying file...")
 
-        # Step 4: Copy file using sudo su approach
+        # Step 4: Copy file
         print(f"📥 === STEP 4: COPYING FILE ===")
 
         # Create local downloads folder
@@ -2773,10 +3739,14 @@ def download_log_file_content(request_id, database, progress_callback=None):
         extracted_filename = os.path.basename(full_remote_path)
         local_file_path = os.path.join(database_folder, extracted_filename)
 
-        # Try a simpler approach first - direct sudo command
-        app_user = database.application_user  # apebpr1
-        # Method 1: Direct sudo with -u flag (simpler)
-        copy_command = f"echo '{ssh_pass}' | sudo -S -u {app_user} cat {full_remote_path}"
+        # Build command based on mode
+        app_user = database.application_user
+        if needs_sudo:
+            # TKD Mode: Use sudo to switch to application user
+            copy_command = f"echo '{ssh_pass}' | sudo -S -u {app_user} cat {full_remote_path}"
+        else:
+            # TEST Mode: Direct cat (already logged in as application user)
+            copy_command = f"cat {full_remote_path}"
 
         print(f"📂 Remote file: {full_remote_path}")
         print(f"📂 Local file: {local_file_path}")
@@ -3043,6 +4013,142 @@ def execute_fndload_command_view(request):
                 if inputs['FLEX_VALUE_SET_NAME'].endswith('.ldt'):
                     inputs['FLEX_VALUE_SET_NAME'] = inputs['FLEX_VALUE_SET_NAME'].replace('.ldt', '')
 
+            # Validate that the object exists before running FNDLOAD
+            # Build validation query based on fndload_type
+            validation_query = None
+            object_name = None
+            app_short_name = inputs.get('APPLICATION_SHORT_NAME', '')
+            fndload_type_lower = fndload_type.lower().replace(' ', '_')
+
+            print(f"🔍 FNDLOAD type: '{fndload_type}' -> normalized: '{fndload_type_lower}'")
+
+            if fndload_type_lower == 'concurrent_program' and 'CONCURRENT_PROGRAM_NAME' in inputs:
+                object_name = inputs['CONCURRENT_PROGRAM_NAME']
+                validation_query = f"""
+                    SELECT 'Y' FROM fnd_concurrent_programs_vl fcp
+                    JOIN fnd_application fa ON fcp.application_id = fa.application_id
+                    WHERE fcp.concurrent_program_name = UPPER('{object_name}')
+                    AND fa.application_short_name = UPPER('{app_short_name}')
+                """
+            elif fndload_type_lower == 'value_set' and 'FLEX_VALUE_SET_NAME' in inputs:
+                object_name = inputs['FLEX_VALUE_SET_NAME']
+                validation_query = f"""
+                    SELECT 'Y' FROM fnd_flex_value_sets
+                    WHERE flex_value_set_name = '{object_name}'
+                """
+            elif fndload_type_lower == 'lookup' and 'LOOKUP_TYPE' in inputs:
+                object_name = inputs['LOOKUP_TYPE']
+                validation_query = f"""
+                    SELECT 'Y' FROM fnd_lookup_types_vl
+                    WHERE lookup_type = UPPER('{object_name}')
+                """
+            elif fndload_type_lower == 'request_group' and 'REQUEST_GROUP_NAME' in inputs:
+                object_name = inputs['REQUEST_GROUP_NAME']
+                validation_query = f"""
+                    SELECT 'Y' FROM fnd_request_groups
+                    WHERE request_group_name = '{object_name}'
+                    AND application_id = (SELECT application_id FROM fnd_application WHERE application_short_name = UPPER('{app_short_name}'))
+                """
+            elif fndload_type_lower == 'descriptive_flexfields' and 'DESCRIPTIVE_FLEXFIELD_NAME' in inputs:
+                object_name = inputs['DESCRIPTIVE_FLEXFIELD_NAME']
+                validation_query = f"""
+                    SELECT 'Y' FROM fnd_descriptive_flexs
+                    WHERE descriptive_flexfield_name = '{object_name}'
+                    AND application_id = (SELECT application_id FROM fnd_application WHERE application_short_name = UPPER('{app_short_name}'))
+                """
+            elif fndload_type_lower == 'menu' and 'MENU_NAME' in inputs:
+                object_name = inputs['MENU_NAME']
+                validation_query = f"""
+                    SELECT 'Y' FROM fnd_menus
+                    WHERE menu_name = UPPER('{object_name}')
+                """
+            elif fndload_type_lower == 'request_sets' and 'REQUEST_SET_NAME' in inputs:
+                object_name = inputs['REQUEST_SET_NAME']
+                validation_query = f"""
+                    SELECT 'Y' FROM fnd_request_sets_vl
+                    WHERE request_set_name = '{object_name}'
+                """
+            elif fndload_type_lower == 'responsibility' and 'RESPONSIBILITY_KEY' in inputs:
+                object_name = inputs['RESPONSIBILITY_KEY']
+                validation_query = f"""
+                    SELECT 'Y' FROM fnd_responsibility
+                    WHERE responsibility_key = UPPER('{object_name}')
+                    AND application_id = (SELECT application_id FROM fnd_application WHERE application_short_name = UPPER('{app_short_name}'))
+                """
+            elif fndload_type_lower == 'form_personalization' and 'FUNCTION_NAME' in inputs:
+                object_name = inputs['FUNCTION_NAME']
+                validation_query = f"""
+                    SELECT 'Y' FROM fnd_form_custom_rules
+                    WHERE function_name = UPPER('{object_name}')
+                """
+            elif fndload_type_lower == 'form_definition' and 'FORM_NAME' in inputs:
+                object_name = inputs['FORM_NAME']
+                validation_query = f"""
+                    SELECT 'Y' FROM fnd_form_vl
+                    WHERE form_name = UPPER('{object_name}')
+                    AND application_id = (SELECT application_id FROM fnd_application WHERE application_short_name = UPPER('{app_short_name}'))
+                """
+            elif fndload_type_lower == 'form_functions' and 'FUNCTION_NAME' in inputs:
+                object_name = inputs['FUNCTION_NAME']
+                func_app_short_name = inputs.get('FUNCTION_APP_SHORT_NAME', app_short_name)
+                validation_query = f"""
+                    SELECT 'Y' FROM fnd_form_functions_vl
+                    WHERE function_name = UPPER('{object_name}')
+                """
+            elif fndload_type_lower == 'message' and 'MESSAGE_NAME' in inputs:
+                object_name = inputs['MESSAGE_NAME']
+                validation_query = f"""
+                    SELECT 'Y' FROM fnd_new_messages
+                    WHERE message_name = UPPER('{object_name}')
+                    AND application_id = (SELECT application_id FROM fnd_application WHERE application_short_name = UPPER('{app_short_name}'))
+                """
+            elif fndload_type_lower == 'alerts' and 'ALERT_NAME' in inputs:
+                object_name = inputs['ALERT_NAME']
+                validation_query = f"""
+                    SELECT 'Y' FROM alr_alerts
+                    WHERE alert_name = UPPER('{object_name}')
+                    AND application_id = (SELECT application_id FROM fnd_application WHERE application_short_name = UPPER('{app_short_name}'))
+                """
+
+            # If we have a validation query, check if object exists
+            if validation_query and object_name:
+                print(f"🔍 Validating {fndload_type}: {object_name}")
+                try:
+                    # Try oracledb first, fall back to cx_Oracle
+                    try:
+                        import oracledb as oracle_driver
+                    except ImportError:
+                        import cx_Oracle as oracle_driver
+
+                    # Build DSN
+                    host = database.db_hostname or database.application_hostname
+                    port = database.port or 1521
+                    service = database.service_name or database.db_name
+                    dsn = oracle_driver.makedsn(host, port, service_name=service)
+
+                    conn = oracle_driver.connect(
+                        user=database.apps_username or 'apps',
+                        password=database.apps_password,
+                        dsn=dsn
+                    )
+                    cursor = conn.cursor()
+                    cursor.execute(validation_query)
+                    result = cursor.fetchone()
+                    cursor.close()
+                    conn.close()
+
+                    if not result or result[0] != 'Y':
+                        print(f"❌ {fndload_type} '{object_name}' does not exist in database")
+                        return Response({
+                            'success': False,
+                            'error': f"{fndload_type.replace('_', ' ').title()} '{object_name}' does not exist for application '{app_short_name}'. Please verify the name and try again."
+                        }, status=status.HTTP_400_BAD_REQUEST)
+
+                    print(f"✅ {fndload_type} '{object_name}' exists, proceeding with FNDLOAD")
+                except Exception as val_error:
+                    print(f"⚠️ Validation check failed: {val_error}, proceeding anyway")
+                    logger.warning(f"Validation check failed: {val_error}")
+
             fndload_command = command_template.format(**inputs)
             logger.info(f"Generated FNDLOAD command: {fndload_command}")
         except KeyError as e:
@@ -3058,73 +4164,116 @@ def execute_fndload_command_view(request):
 
         ssh_host = database.application_hostname
         ssh_port = database.ssh_port if database.ssh_port else 22
-        ssh_user = database.os_user_name
-        ssh_pass = database.os_user_password
+
+        # Check if OS user credentials exist (TKD mode) or use application user directly (TEST mode)
+        if database.os_user_name and database.os_user_password:
+            # TKD Mode: SSH as OS user, then sudo to application user
+            ssh_user = database.os_user_name
+            ssh_pass = database.os_user_password
+            needs_sudo = True
+            logger.info(f"🔧 Mode: TKD (will sudo to {ssh_user_application})")
+        else:
+            # TEST Mode: SSH directly as application user
+            ssh_user = database.application_user
+            ssh_pass = database.application_user_password
+            needs_sudo = False
+            logger.info(f"🔧 Mode: TEST (direct login as {ssh_user})")
+
         sudo_pass = ssh_pass
 
         ssh.connect(hostname=ssh_host, port=ssh_port, username=ssh_user, password=ssh_pass)
         logger.info("SSH connection established.")
 
-        # Create an interactive shell
-        channel = ssh.invoke_shell()
-        time.sleep(1)
+        if needs_sudo:
+            # TKD Mode: Use interactive shell with sudo
+            channel = ssh.invoke_shell()
+            time.sleep(1)
 
-        # Clear initial output
-        if channel.recv_ready():
-            initial_output = channel.recv(4096).decode()
-            logger.info(f"📝 Initial shell output: {initial_output}")
+            # Clear initial output
+            if channel.recv_ready():
+                initial_output = channel.recv(4096).decode()
+                logger.info(f"📝 Initial shell output: {initial_output}")
 
-        # Step 1: Switch to the application user
-        logger.info(f"🔄 Switching to {ssh_user_application} user...")
-        channel.send(f"sudo -i -u {ssh_user_application}\n")
+            # TKD Mode: Switch to the application user via sudo
+            logger.info(f"🔄 Switching to {ssh_user_application} user...")
+            channel.send(f"sudo -i -u {ssh_user_application}\n")
 
-        # Wait for password prompt
-        sudo_output = read_until(channel, "password", timeout=10)
-        logger.info(f"📝 Sudo prompt output: {sudo_output}")
+            # Wait for password prompt
+            sudo_output = read_until(channel, "password", timeout=10)
+            logger.info(f"📝 Sudo prompt output: {sudo_output}")
 
-        if "password" in sudo_output.lower():
-            logger.info("🔑 Sending sudo password...")
-            channel.send(f"{sudo_pass}\n")
+            if "password" in sudo_output.lower():
+                logger.info("🔑 Sending sudo password...")
+                channel.send(f"{sudo_pass}\n")
+                time.sleep(2)
+            else:
+                return Response({
+                    'success': False,
+                    'error': 'Password prompt not detected'
+                }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+            # Wait for environment prompt
+            env_output = read_until(channel, "Please choose the environment file you wish to source [R/P]:", timeout=15)
+            logger.info(f"📝 Environment prompt output: {env_output}")
+
+            if "Please choose the environment file you wish to source [R/P]:" not in env_output:
+                return Response({
+                    'success': False,
+                    'error': f'Failed to switch to {ssh_user_application} user'
+                }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+            logger.info(f"✅ Successfully switched to {ssh_user_application} user")
+
+            # Step 2 (TKD Mode only): Source the environment - choose R for Run File System
+            logger.info("🔄 Selecting Run File System (R)...")
+            channel.send("R\n")
             time.sleep(2)
+
+            # Wait for prompt after environment selection
+            prompt_output = read_until(channel, "$", timeout=10)
+            logger.info(f"📝 After environment selection: {prompt_output}")
+
+            # Execute FNDLOAD command
+            print(f"🚀 Executing FNDLOAD command: {fndload_command}")
+            channel.send(f"{fndload_command}\n")
+
+            fndload_output = read_until(channel, "$", timeout=30)
+            print(f"📝 FNDLOAD command output: {fndload_output}")
+
+            # Get current directory
+            print("📂 Getting current directory...")
+            channel.send("pwd\n")
+            pwd_output = read_until(channel, "$", timeout=5)
+            print(f"📝 PWD output: {pwd_output}")
+
         else:
-            return Response({
-                'success': False,
-                'error': 'Password prompt not detected'
-            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            # TEST Mode: Use exec_command with source && command (like old Flask tool)
+            print(f"🔄 TEST Mode: Using exec_command approach...")
+            ebs_env_path = database.path_of_ebsapps_env
+            if ebs_env_path:
+                ebs_env_path = ebs_env_path.strip().strip('"').strip("'")
+            else:
+                return Response({
+                    'success': False,
+                    'error': 'EBS environment path not configured'
+                }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        # Wait for environment prompt
-        env_output = read_until(channel, "Please choose the environment file you wish to source [R/P]:", timeout=15)
-        logger.info(f"📝 Environment prompt output: {env_output}")
+            # Get current working directory first
+            stdin, stdout, stderr = ssh.exec_command("pwd")
+            remote_pwd = stdout.read().decode('utf-8').strip()
+            print(f"📂 Remote working directory: {remote_pwd}")
 
-        if "Please choose the environment file you wish to source [R/P]:" not in env_output:
-            return Response({
-                'success': False,
-                'error': f'Failed to switch to {ssh_user_application} user'
-            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            # Execute FNDLOAD with source environment
+            full_command = f"source {ebs_env_path} run && {fndload_command}"
+            print(f"🚀 Executing: {full_command}")
+            stdin, stdout, stderr = ssh.exec_command(full_command)
+            fndload_output = stdout.read().decode('utf-8').strip()
+            fndload_error = stderr.read().decode('utf-8').strip()
+            print(f"📝 FNDLOAD output: {fndload_output}")
+            print(f"📝 FNDLOAD stderr: {fndload_error}")
 
-        logger.info(f"✅ Successfully switched to {ssh_user_application} user")
-
-        # Step 2: Source the environment - choose R for Run File System
-        logger.info("🔄 Selecting Run File System (R)...")
-        channel.send("R\n")
-        time.sleep(2)
-
-        # Wait for prompt after environment selection
-        prompt_output = read_until(channel, "$", timeout=10)
-        logger.info(f"📝 After environment selection: {prompt_output}")
-
-        # Step 3: Execute FNDLOAD command
-        logger.info(f"🚀 Executing FNDLOAD command: {fndload_command}")
-        channel.send(f"{fndload_command}\n")
-
-        fndload_output = read_until(channel, "$", timeout=30)
-        logger.info(f"📝 FNDLOAD command output: {fndload_output}")
-
-        # Step 4: Get current directory
-        logger.info("📂 Getting current directory...")
-        channel.send("pwd\n")
-        pwd_output = read_until(channel, "$", timeout=5)
-        logger.info(f"📝 PWD output: {pwd_output}")
+            pwd_output = remote_pwd
+            channel = None  # No interactive channel in TEST mode
 
         # Extract the current directory path
         current_dir = None
@@ -3136,6 +4285,8 @@ def execute_fndload_command_view(request):
         if not current_dir:
             current_dir = f"/home/{ssh_user_application}"  # Fallback
 
+        print(f"📂 Current directory resolved to: {current_dir}")
+
         # Extract LDT filename correctly
         ldt_filename = None
         for word in shlex.split(fndload_command):
@@ -3143,38 +4294,55 @@ def execute_fndload_command_view(request):
                 ldt_filename = os.path.basename(word)
                 break
 
+        print(f"📄 LDT filename: {ldt_filename}")
+
         if not ldt_filename:
             return Response({
                 'success': False,
                 'error': 'Could not determine the LDT filename'
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        # Check if file exists
-        check_command = f"ls -la {current_dir}/{ldt_filename}"
-        channel.send(f"{check_command}\n")
-        ls_output = read_until(channel, "$", timeout=5)
-        logger.info(f"📝 File listing output: {ls_output}")
-
         # If file exists in current directory
         ldt_full_path = f"{current_dir}/{ldt_filename}"
-        logger.info(f"📁 LDT file path: {ldt_full_path}")
+        print(f"📁 LDT full path: {ldt_full_path}")
 
-        # Step 5: Move the file while still in application user session
-        target_path = f"/home/{ssh_user}/"
-        move_command = f"mv {ldt_full_path} {target_path}{ldt_filename}"
-        logger.info(f"📦 Moving file: {move_command}")
+        # Check if file exists
+        check_command = f"ls -la {ldt_full_path}"
+        print(f"🔍 Checking file with: {check_command}")
+        if channel:
+            channel.send(f"{check_command}\n")
+            ls_output = read_until(channel, "$", timeout=5)
+        else:
+            # TEST mode - use exec_command
+            stdin, stdout, stderr = ssh.exec_command(check_command)
+            ls_output = stdout.read().decode('utf-8').strip()
+        print(f"📝 File listing output: {ls_output}")
 
-        channel.send(f"{move_command}\n")
-        time.sleep(2)
+        if needs_sudo:
+            # TKD Mode: Move file to OS user's home, then exit sudo session
+            target_path = f"/home/{database.os_user_name}/"
+            move_command = f"mv {ldt_full_path} {target_path}{ldt_filename}"
+            logger.info(f"📦 Moving file: {move_command}")
 
-        move_output = read_until(channel, "$", timeout=10)
-        logger.info(f"📝 File move output: {move_output}")
+            channel.send(f"{move_command}\n")
+            time.sleep(2)
 
-        # Step 6: Exit application user session
-        channel.send("exit\n")
-        time.sleep(1)
+            move_output = read_until(channel, "$", timeout=10)
+            logger.info(f"📝 File move output: {move_output}")
+
+            # Exit application user session back to OS user
+            channel.send("exit\n")
+            time.sleep(1)
+
+            remote_path = f"{target_path}{ldt_filename}"
+        else:
+            # TEST Mode: File is already accessible, no need to move
+            # Just use the current directory path
+            remote_path = ldt_full_path
+            print(f"📁 TEST Mode: Using file directly at {remote_path}")
 
         # Step 7: Download the file via SFTP
+        print(f"⬇️ About to download from: {remote_path}")
         from django.conf import settings
         local_ldt_dir = os.path.join(settings.BASE_DIR, 'downloaded_ldts')
         os.makedirs(local_ldt_dir, exist_ok=True)
@@ -3183,7 +4351,6 @@ def execute_fndload_command_view(request):
 
         sftp = ssh.open_sftp()
         try:
-            remote_path = f"{target_path}{ldt_filename}"
             logger.info(f"⬇️ Downloading file from {remote_path} to {local_ldt_path}")
             sftp.get(remote_path, local_ldt_path)
             logger.info("✅ File downloaded successfully")
@@ -3200,7 +4367,7 @@ def execute_fndload_command_view(request):
             'success': True,
             'message': 'Command executed successfully',
             'output': fndload_output,
-            'file_moved_to': target_path,
+            'remote_path': remote_path,
             'file_downloaded_to': local_ldt_path,
             'ldt_filename': ldt_filename,
             'download_url': f'/api/auth/download-ldt/{ldt_filename}'
@@ -3447,13 +4614,25 @@ def download_output_file_content(request_id, database, progress_callback=None):
 
         print(f"✅ Got full path from Oracle: {full_remote_path}")
 
-        # Step 2: Connect as main user then switch to application user
+        # Step 2: Connect - use OS user (TKD mode) or application user directly (TEST mode)
         print(f"🔐 === STEP 2: SSH CONNECTION SETUP ===")
 
         ssh_host = database.application_hostname
         ssh_port = database.ssh_port if database.ssh_port else 22  # Use SSH port, not DB port
-        ssh_user = database.os_user_name  # Use the configured OS user
-        ssh_pass = database.os_user_password  # Use the configured OS password
+
+        # Check if OS user credentials exist (TKD mode) or use application user directly (TEST mode)
+        if database.os_user_name and database.os_user_password:
+            # TKD Mode: SSH as OS user, then sudo to application user
+            ssh_user = database.os_user_name
+            ssh_pass = database.os_user_password
+            needs_sudo = True
+            print(f"🔧 Mode: TKD (will sudo to {database.application_user})")
+        else:
+            # TEST Mode: SSH directly as application user
+            ssh_user = database.application_user
+            ssh_pass = database.application_user_password
+            needs_sudo = False
+            print(f"🔧 Mode: TEST (direct login as {ssh_user})")
 
         print(f"🌐 SSH Host: {ssh_host}")
         print(f"🔢 SSH Port: {ssh_port} (SSH port)")
@@ -3477,7 +4656,7 @@ def download_output_file_content(request_id, database, progress_callback=None):
         print(f"✅ SSH connection established")
         update_progress("Connected! Copying file...")
 
-        # Step 4: Copy file using sudo command
+        # Step 4: Copy file
         print(f"📥 === STEP 4: COPYING FILE ===")
 
         # Create local downloads folder
@@ -3490,10 +4669,14 @@ def download_output_file_content(request_id, database, progress_callback=None):
         extracted_filename = os.path.basename(full_remote_path)
         local_file_path = os.path.join(database_folder, extracted_filename)
 
-        # Use sudo command with password from stdin (same as log files)
-        app_user = database.application_user  # apebpr1
-        # Method 1: Direct sudo with -u flag (simpler)
-        copy_command = f"echo '{ssh_pass}' | sudo -S -u {app_user} cat {full_remote_path}"
+        # Build command based on mode
+        app_user = database.application_user
+        if needs_sudo:
+            # TKD Mode: Use sudo to switch to application user
+            copy_command = f"echo '{ssh_pass}' | sudo -S -u {app_user} cat {full_remote_path}"
+        else:
+            # TEST Mode: Direct cat (already logged in as application user)
+            copy_command = f"cat {full_remote_path}"
 
         print(f"📂 Remote file: {full_remote_path}")
         print(f"📂 Local file: {local_file_path}")
@@ -3706,6 +4889,7 @@ def create_new_request(request):
 
             request_record = Request.objects.create(
                 user=user,
+                database=database,  # Store database foreign key
                 title=f"Service Restart Request: {display_name}",
                 description=f"{description} - Database: {database.db_name}",
                 request_type=request_type,
@@ -3736,9 +4920,12 @@ def create_new_request(request):
 
         except Exception as save_error:
             logger.error(f"Error saving request to database: {str(save_error)}")
+            logger.error(f"Error type: {type(save_error).__name__}")
+            import traceback
+            logger.error(f"Traceback: {traceback.format_exc()}")
             return Response({
                 "status": "error",
-                "message": "Request was processed but could not be saved to database"
+                "message": f"Request was processed but could not be saved to database: {str(save_error)}"
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     except Exception as e:
@@ -4045,7 +5232,7 @@ def get_registration_requests_view(request):
         logger.info(f"User role: {user.role}")
 
         # Check if user is superadmin
-        if user.role != 'admin':
+        if user.role not in ['admin', 'superadmin']:
             logger.warning(f"❌ UNAUTHORIZED: User {user.email} is not superadmin")
             return Response({
                 'success': False,
@@ -4105,7 +5292,7 @@ def approve_registration_request_view(request, request_id):
         user = request.user
 
         # Check if user is superadmin
-        if user.role != 'admin':
+        if user.role not in ['admin', 'superadmin']:
             return Response({
                 'success': False,
                 'message': 'Unauthorized. Superadmin access required.'
@@ -4172,7 +5359,7 @@ def reject_registration_request_view(request, request_id):
         user = request.user
 
         # Check if user is superadmin
-        if user.role != 'admin':
+        if user.role not in ['admin', 'superadmin']:
             return Response({
                 'success': False,
                 'message': 'Unauthorized. Superadmin access required.'
@@ -4217,3 +5404,63 @@ def reject_registration_request_view(request, request_id):
             'message': f'An error occurred: {str(e)}'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+
+# Concurrent Login Check API
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def check_concurrent_sessions(request):
+    """
+    Check if the current user has other active sessions (concurrent logins)
+    Returns real-time status - no dismissal needed, disappears when other sessions logout
+    """
+    user = request.user
+    ip_address = get_client_ip(request)
+    user_agent = request.META.get('HTTP_USER_AGENT', '')
+
+    logger.info(f"🔔 Checking concurrent sessions for {user.email} from {ip_address}")
+    logger.info(f"   Current User-Agent: {user_agent}")
+
+    # First, let's log ALL sessions for this user to debug
+    all_user_sessions = UserSession.objects.filter(user=user)
+    logger.info(f"📊 Total sessions for {user.email}: {all_user_sessions.count()}")
+    for s in all_user_sessions:
+        logger.info(f"  Session ID {s.id}:")
+        logger.info(f"    IP={s.ip_address}, Active={s.is_active}")
+        logger.info(f"    LastActivity={s.last_activity}")
+        logger.info(f"    Stored UA: {s.user_agent}")
+        logger.info(f"    UA Match: {s.user_agent == user_agent}")
+        logger.info(f"    IP Match: {s.ip_address == ip_address}")
+
+    # Get all OTHER active sessions for this user (excluding current browser)
+    other_sessions = UserSession.objects.filter(
+        user=user,
+        is_active=True,
+        last_activity__gte=timezone.now() - timedelta(minutes=30)
+    ).exclude(
+        ip_address=ip_address,
+        user_agent=user_agent
+    )
+
+    session_count = other_sessions.count()
+    logger.info(f"📊 Found {session_count} other active session(s) for {user.email}")
+    if session_count > 0:
+        logger.warning(f"⚠️ Concurrent sessions detected:")
+        for s in other_sessions:
+            logger.warning(f"  - IP: {s.ip_address}, UA: {s.user_agent[:50]}, Active: {s.is_active}, LastActivity: {s.last_activity}")
+
+    sessions_data = []
+    for session in other_sessions:
+        sessions_data.append({
+            'ip_address': session.ip_address,
+            'user_agent': session.user_agent[:100],  # Truncate for display
+            'last_activity': session.last_activity,
+            'created_at': session.created_at
+        })
+
+    return Response({
+        'success': True,
+        'has_concurrent_sessions': session_count > 0,
+        'concurrent_session_count': session_count,
+        'sessions': sessions_data
+    })

@@ -21,6 +21,7 @@ class User(AbstractUser):
         max_length=20,
         choices=[
             ('admin', 'SuperAdmin'),
+            ('superadmin', 'Super Administrator'),
             ('dba', 'Database Administrator'),
             ('user', 'Regular User'),
         ],
@@ -64,6 +65,7 @@ class UserLoginAuth(models.Model):
         max_length=20,
         choices=[
             ('admin', 'SuperAdmin'),
+            ('superadmin', 'Super Administrator'),
             ('dba', 'Database Administrator'),
             ('user', 'Regular User'),
         ],
@@ -153,6 +155,7 @@ class Database(models.Model):
     path_of_ebsapps_env = models.CharField(max_length=500, blank=True, verbose_name="Path of ebsapps.env")
     apps_username = models.CharField(max_length=100, blank=True, verbose_name="Apps Username")
     apps_password = models.CharField(max_length=255, blank=True, verbose_name="Apps Password")
+    weblogic_password = models.CharField(max_length=255, blank=True, verbose_name="WebLogic Password")
     ssh_port = models.IntegerField(blank=True, null=True, verbose_name="SSH Port")
     os_user_name = models.CharField(max_length=100, blank=True, verbose_name="OS User Name")
     os_user_password = models.CharField(max_length=255, blank=True, verbose_name="OS User Password")
@@ -262,11 +265,19 @@ class Request(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     resolved_at = models.DateTimeField(blank=True, null=True)
     resolved_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='resolved_requests')
-    
+
+    # Database reference for bounce requests
+    database = models.ForeignKey('Database', on_delete=models.SET_NULL, null=True, blank=True, related_name='requests', verbose_name="Target Database", help_text="Database instance for bounce/access requests")
+
     # Date range for access requests (e.g., responsibility access duration)
     access_from_date = models.DateField(blank=True, null=True, verbose_name="Access From Date")
     access_to_date = models.DateField(blank=True, null=True, verbose_name="Access To Date")
-    
+
+    # Bounce operation tracking (for service bounce requests)
+    execution_log = models.TextField(blank=True, verbose_name="Execution Log", help_text="Complete SSH/command output from bounce operation")
+    pre_bounce_status = models.TextField(blank=True, verbose_name="Pre-Bounce Status", help_text="System status before bounce (process counts, service status, etc.)")
+    post_bounce_status = models.TextField(blank=True, verbose_name="Post-Bounce Status", help_text="System status after bounce (verification of successful restart)")
+
     class Meta:
         db_table = 'requests'
         verbose_name = 'Request'
@@ -291,6 +302,7 @@ class RegistrationRequest(models.Model):
         max_length=20,
         choices=[
             ('admin', 'SuperAdmin'),
+            ('superadmin', 'Super Administrator'),
             ('dba', 'Database Administrator'),
             ('user', 'Regular User'),
         ],
@@ -426,7 +438,7 @@ class DBAUpdateDismissedStatus(models.Model):
     update = models.ForeignKey(DBAUpdate, on_delete=models.CASCADE, related_name='dismissed_status')
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='dismissed_updates')
     dismissed_at = models.DateTimeField(auto_now_add=True)
-    
+
     class Meta:
         db_table = 'dba_update_dismissed_status'
         verbose_name = 'DBA Update Dismissed Status'
@@ -436,6 +448,8 @@ class DBAUpdateDismissedStatus(models.Model):
             models.Index(fields=['user', 'update']),
             models.Index(fields=['dismissed_at']),
         ]
-    
+
     def __str__(self):
         return f"{self.user.email} dismissed {self.update.id}"
+
+

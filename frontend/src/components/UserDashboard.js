@@ -9,6 +9,8 @@ import PackageCard from './PackageCard';
 import ViewsCard from './ViewsCard';
 import ModuleFileExport from './ModuleFileExport';
 import BounceRequestsModal from './BounceRequestsModal';
+import gbLogo from '../assets/GBlogo.png';
+import ConcurrentSessionIndicator from './ConcurrentSessionIndicator';
 
 const DashboardContainer = styled.div`
   min-height: 100vh;
@@ -21,17 +23,13 @@ const DashboardContainer = styled.div`
 `;
 
 const Header = styled.header`
-  background: rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(12px);
+  background: #ffffff;
   border-bottom: 1px solid #e5e7eb;
-  padding: 16px 40px;
+  padding: 8px 40px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  position: sticky;
-  top: 0;
-  z-index: 1000;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
   transition: all 0.2s ease;
 `;
 
@@ -39,6 +37,12 @@ const Logo = styled.div`
   display: flex;
   align-items: center;
   gap: 12px;
+
+  .logo-image {
+    height: 60px;
+    width: auto;
+    object-fit: contain;
+  }
 
   .icon {
     width: 36px;
@@ -55,7 +59,7 @@ const Logo = styled.div`
   .brand {
     .name {
       color: #111827;
-      font-size: 20px;
+      font-size: 16px;
       font-weight: 700;
       margin: 0;
       line-height: 1.2;
@@ -64,7 +68,7 @@ const Logo = styled.div`
 
     .tagline {
       color: #6b7280;
-      font-size: 12px;
+      font-size: 11px;
       margin: 2px 0 0 0;
       font-weight: 500;
     }
@@ -823,6 +827,7 @@ const UserDashboard = ({ user }) => {
   const [ldtInputs, setLdtInputs] = useState({});
   const [ldtLoading, setLdtLoading] = useState(false);
   const [ldtProgress, setLdtProgress] = useState('');
+  const [ldtError, setLdtError] = useState(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   const handleLogout = useCallback(async () => {
@@ -970,13 +975,11 @@ const UserDashboard = ({ user }) => {
       setConnectingDatabases(prev => new Set([...prev, database.id]));
       setError(null);
       setSuccess(null);
-      
-      if (!apiRef.current) {
-        const { default: api } = await import('../services/api.js');
-        apiRef.current = api;
-      }
-      
-      const response = await apiRef.current.post('/api/auth/database/connect/', {
+
+      // Import apiLdt directly for long timeout (10 minutes for DB connections)
+      const { apiLdt } = await import('../services/api.js');
+
+      const response = await apiLdt.post('/api/auth/database/connect/', {
         database_id: database.id
       });
       
@@ -1264,14 +1267,14 @@ const UserDashboard = ({ user }) => {
   const executeFndloadCommand = useCallback(async () => {
     try {
       if (!selectedFndloadType) {
-        setError('Please select an FNDLOAD type.');
+        setLdtError('Please select an FNDLOAD type.');
         return;
       }
 
       const activeDb = getActiveDatabase();
 
       if (!activeDb) {
-        setError('No active database found. Please connect to a database first.');
+        setLdtError('No active database found. Please connect to a database first.');
         return;
       }
 
@@ -1279,21 +1282,20 @@ const UserDashboard = ({ user }) => {
       const requiredInputs = getRequiredInputsForType(selectedFndloadType);
       for (const input of requiredInputs) {
         if (!ldtInputs[input] || !ldtInputs[input].trim()) {
-          setError(`Please enter ${input}`);
+          setLdtError(`Please enter ${input}`);
           return;
         }
       }
 
       if (!ldtInputs.ldt_file || !ldtInputs.ldt_file.trim()) {
-        setError('Please enter LDT filename');
+        setLdtError('Please enter LDT filename');
         return;
       }
 
       const { apiLdt } = await import('../services/api.js');
 
       setLdtLoading(true);
-      setError('');
-      setSuccess('');
+      setLdtError(null);
       setLdtProgress('Executing FNDLOAD command...');
 
       const response = await apiLdt.post('/api/auth/execute-fndload-command/', {
@@ -1333,7 +1335,7 @@ const UserDashboard = ({ user }) => {
             setSuccess(`LDT file ${response.data.ldt_filename} downloaded successfully!`);
           } catch (downloadError) {
             console.error('Download error:', downloadError);
-            setError(`Failed to download file: ${downloadError.message}`);
+            setLdtError(`Failed to download file: ${downloadError.message}`);
           }
         }
 
@@ -1342,13 +1344,14 @@ const UserDashboard = ({ user }) => {
         setShowLdtModal(false);
         setSelectedFndloadType('');
         setLdtInputs({});
+        setLdtError(null);
       } else {
-        setError(response.data.error || 'Failed to execute FNDLOAD command');
+        setLdtError(response.data.error || 'Failed to execute FNDLOAD command');
         setLdtProgress('');
       }
     } catch (err) {
       console.error('Error executing FNDLOAD command:', err);
-      setError(err.response?.data?.error || err.message || 'Failed to execute FNDLOAD command');
+      setLdtError(err.response?.data?.error || err.message || 'Failed to execute FNDLOAD command');
       setLdtProgress('');
     } finally {
       setLdtLoading(false);
@@ -1499,7 +1502,7 @@ const UserDashboard = ({ user }) => {
     if (event) {
       event.stopPropagation();
     }
-    
+
     try {
       if (!apiRef.current) {
         const { default: api } = await import('../services/api.js');
@@ -1508,7 +1511,7 @@ const UserDashboard = ({ user }) => {
 
       // Dismiss update via API
       const response = await apiRef.current.post(`/api/auth/dba/updates/${updateId}/dismiss/`);
-      
+
       if (response.data.success) {
         // Remove dismissed update from local state
         setDbaUpdates(prev => prev.filter(update => update.id !== updateId));
@@ -1518,6 +1521,33 @@ const UserDashboard = ({ user }) => {
       console.error('❌ Failed to dismiss update:', err);
     }
   }, []);
+
+  // Clear all updates via API
+  const clearAllUpdates = useCallback(async () => {
+    if (dbaUpdates.length === 0) return;
+
+    const confirmClear = window.confirm(`Are you sure you want to clear all ${dbaUpdates.length} notification(s)?`);
+    if (!confirmClear) return;
+
+    try {
+      if (!apiRef.current) {
+        const { default: api } = await import('../services/api.js');
+        apiRef.current = api;
+      }
+
+      // Clear all updates via API
+      const response = await apiRef.current.post('/api/auth/dba/updates/clear-all/');
+
+      if (response.data.success) {
+        // Clear all updates from local state
+        setDbaUpdates([]);
+        console.log('✅ All updates cleared');
+      }
+    } catch (err) {
+      console.error('❌ Failed to clear all updates:', err);
+      alert('Failed to clear notifications. Please try again.');
+    }
+  }, [dbaUpdates.length]);
 
   // Format timestamp for updates
   const formatUpdateTime = (timestamp) => {
@@ -1574,16 +1604,11 @@ const UserDashboard = ({ user }) => {
     <DashboardContainer>
       <Header>
         <Logo>
-          <div className="icon">
-            <Database size={20} />
-          </div>
-          <div className="brand">
-            <h1 className="name">DBGENIE</h1>
-            <p className="tagline">Developer Portal</p>
-          </div>
+          <img src={gbLogo} alt="GapBlue Software Labs" className="logo-image" />
         </Logo>
 
         <HeaderRight>
+          <ConcurrentSessionIndicator />
           <UserMenuContainer className="user-menu-container">
             <UserMenuButton
               onClick={() => setUserMenuOpen(!userMenuOpen)}
@@ -2463,8 +2488,8 @@ const UserDashboard = ({ user }) => {
                   }}
                   title="Refresh updates"
                 >
-                  <RotateCw 
-                    size={18} 
+                  <RotateCw
+                    size={18}
                     color="white"
                     style={{
                       animation: loadingUpdates ? 'spin 1s linear infinite' : 'none'
@@ -2490,18 +2515,59 @@ const UserDashboard = ({ user }) => {
                 </EmptyState>
               ) : (
                 <div>
-                  <div style={{ 
-                    marginBottom: '24px', 
-                    color: '#64748b', 
-                    fontSize: '14px',
+                  <div style={{
+                    marginBottom: '16px',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '8px'
+                    justifyContent: 'space-between'
                   }}>
-                    <Activity size={16} />
-                    {dbaUpdates.length} total update{dbaUpdates.length !== 1 ? 's' : ''} • {dbaUpdates.filter(update => !update.is_read).length} unread
+                    <div style={{
+                      color: '#64748b',
+                      fontSize: '14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px'
+                    }}>
+                      <Activity size={16} />
+                      {dbaUpdates.length} total update{dbaUpdates.length !== 1 ? 's' : ''} • {dbaUpdates.filter(update => !update.is_read).length} unread
+                    </div>
+                    <button
+                      onClick={clearAllUpdates}
+                      disabled={loadingUpdates}
+                      style={{
+                        padding: '6px 12px',
+                        border: '1px solid #e5e7eb',
+                        background: 'white',
+                        color: '#64748b',
+                        borderRadius: '6px',
+                        cursor: loadingUpdates ? 'not-allowed' : 'pointer',
+                        fontSize: '12px',
+                        fontWeight: '500',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        transition: 'all 0.2s ease',
+                        opacity: loadingUpdates ? 0.5 : 1
+                      }}
+                      onMouseEnter={(e) => {
+                        if (!loadingUpdates) {
+                          e.target.style.background = '#fef2f2';
+                          e.target.style.borderColor = '#fecaca';
+                          e.target.style.color = '#dc2626';
+                        }
+                      }}
+                      onMouseLeave={(e) => {
+                        e.target.style.background = 'white';
+                        e.target.style.borderColor = '#e5e7eb';
+                        e.target.style.color = '#64748b';
+                      }}
+                      title="Clear all notifications"
+                    >
+                      <X size={12} />
+                      Clear All
+                    </button>
                   </div>
-                  
+
                   {dbaUpdates.map((update) => (
                     <div key={update.id} style={{
                       background: 'white',
@@ -3581,7 +3647,7 @@ const UserDashboard = ({ user }) => {
       {/* LDT Form Modal */}
       {showLdtFormModal && (
         <ModalOverlay>
-          <ModalContent style={{ maxWidth: '600px', maxHeight: '80vh', overflow: 'auto' }}>
+          <ModalContent style={{ maxWidth: '600px', maxHeight: '80vh', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
             <ModalHeader style={{
               padding: '24px 32px',
               borderBottom: '1px solid rgba(226, 232, 240, 0.3)',
@@ -3617,11 +3683,34 @@ const UserDashboard = ({ user }) => {
                 setSelectedFndloadType('');
                 setLdtInputs({});
                 setLdtProgress('');
+                setLdtError(null);
               }}>
                 <X size={20} />
               </CloseButton>
             </ModalHeader>
-            <ModalBody>
+
+            {/* Error Display - Fixed below header */}
+            {ldtError && (
+              <div style={{
+                padding: '12px 16px',
+                margin: '16px 24px 0 24px',
+                background: 'linear-gradient(135deg, #fef2f2, #fee2e2)',
+                border: '1px solid #fecaca',
+                borderRadius: '8px',
+                color: '#dc2626',
+                fontSize: '14px',
+                fontWeight: '500',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                flexShrink: 0
+              }}>
+                <span style={{ fontSize: '16px' }}>⚠️</span>
+                {ldtError}
+              </div>
+            )}
+
+            <ModalBody style={{ overflow: 'auto', flex: 1 }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                 {/* FNDLOAD Type Selection */}
                 <div>
@@ -3748,6 +3837,7 @@ const UserDashboard = ({ user }) => {
                       setSelectedFndloadType('');
                       setLdtInputs({});
                       setLdtProgress('');
+                      setLdtError(null);
                     }}
                     style={{
                       flex: 1,

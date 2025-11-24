@@ -13,6 +13,8 @@ import {
   Shield, TrendingUp, Menu, X, Home, FileText, Archive, Upload, Package, Eye, Download, Layers, Bot,
   Play, FileCog, UserPlus, UserX, ClipboardCheck
 } from 'lucide-react';
+import gbLogo from '../assets/GBlogo.png';
+import ConcurrentSessionIndicator from './ConcurrentSessionIndicator';
 
 const DashboardContainer = styled.div`
   min-height: 100vh;
@@ -27,20 +29,28 @@ const DashboardContainer = styled.div`
       transform: rotate(360deg);
     }
   }
+
+  /* Animation for loading dots */
+  @keyframes pulse-dot {
+    0%, 80%, 100% {
+      opacity: 0.3;
+      transform: scale(1);
+    }
+    40% {
+      opacity: 1;
+      transform: scale(1.1);
+    }
+  }
 `;
 
 const Header = styled.header`
-    background: rgba(255, 255, 255, 0.95);
-    backdrop-filter: blur(12px);
+    background: #ffffff;
     border-bottom: 1px solid #e5e7eb;
-    padding: 16px 40px;
+    padding: 8px 40px 8px 12px;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    position: sticky;
-    top: 0;
-    z-index: 1000;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
     transition: all 0.2s ease;
   `;
 
@@ -48,6 +58,12 @@ const Logo = styled.div`
     display: flex;
     align-items: center;
     gap: 12px;
+
+    .logo-image {
+      height: 60px;
+      width: auto;
+      object-fit: contain;
+    }
 
     .icon {
       width: 36px;
@@ -64,7 +80,7 @@ const Logo = styled.div`
     .brand {
       .name {
         color: #111827;
-        font-size: 20px;
+        font-size: 16px;
         font-weight: 700;
         margin: 0;
         line-height: 1.2;
@@ -73,7 +89,7 @@ const Logo = styled.div`
 
       .tagline {
         color: #6b7280;
-        font-size: 12px;
+        font-size: 11px;
         margin: 2px 0 0 0;
         font-weight: 500;
       }
@@ -685,6 +701,50 @@ const AlertBanner = styled.div`
     border: 1px solid ${props => props.type === 'success' ? '#bbf7d0' : '#fecaca'};
   `;
 
+  // Loading Card Component
+  const CardLoadingState = styled.div`
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 60px 20px;
+    min-height: ${props => props.minHeight || '340px'};
+    background: #fff;
+    border-radius: 12px;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+
+    .loading-dots {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+
+      .dot {
+        width: 12px;
+        height: 12px;
+        background: #3b82f6;
+        border-radius: 50%;
+        animation: pulse-dot 1.4s infinite ease-in-out;
+
+        &:nth-child(1) {
+          animation-delay: 0s;
+        }
+        &:nth-child(2) {
+          animation-delay: 0.2s;
+        }
+        &:nth-child(3) {
+          animation-delay: 0.4s;
+        }
+      }
+    }
+
+    .loading-text {
+      color: #64748b;
+      font-size: 14px;
+      font-weight: 500;
+    }
+  `;
+
   // General Modal Components
   const ModalOverlay = styled.div`
     position: fixed;
@@ -825,13 +885,27 @@ const AlertBanner = styled.div`
 
   const UpdatesModalHeader = styled.div`
     padding: 28px 36px;
-    border-bottom: 1px solid #e5e7eb;
+    border-bottom: 1px solid rgba(245, 158, 11, 0.1);
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: linear-gradient(135deg, #1e293b, #334155);
+    background: linear-gradient(135deg, #f59e0b, #d97706, #ea580c);
     color: white;
-    
+    position: relative;
+    overflow: hidden;
+
+    &::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: radial-gradient(circle at top right, rgba(255, 255, 255, 0.1), transparent 70%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
     @keyframes spin {
       from {
         transform: rotate(0deg);
@@ -840,7 +914,7 @@ const AlertBanner = styled.div`
         transform: rotate(360deg);
       }
     }
-    
+
     h2 {
       font-size: 26px;
       font-weight: 700;
@@ -848,17 +922,27 @@ const AlertBanner = styled.div`
       display: flex;
       align-items: center;
       gap: 16px;
-      
+      position: relative;
+      z-index: 1;
+      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+
       .icon {
-        width: 36px;
-        height: 36px;
-        border-radius: 10px;
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
         display: flex;
         align-items: center;
         justify-content: center;
-        background: rgba(255, 255, 255, 0.2);
+        background: rgba(255, 255, 255, 0.25);
         backdrop-filter: blur(10px);
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
       }
+    }
+
+    /* Ensure all children have proper z-index */
+    > * {
+      position: relative;
+      z-index: 1;
     }
   `;
 
@@ -1049,76 +1133,127 @@ const AlertBanner = styled.div`
   `;
 
   const UpdateItem = styled.div`
-    background: white;
-    border: 1px solid #e5e7eb;
-    border-radius: 12px;
-    padding: 20px;
-    margin-bottom: 16px;
-    transition: all 0.2s ease;
-    
-    &:hover {
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-      border-color: #cbd5e1;
+    background: linear-gradient(135deg, #ffffff, #fefefe);
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    border-radius: 16px;
+    padding: 24px;
+    margin-bottom: 20px;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    position: relative;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 16px;
+      padding: 2px;
+      background: linear-gradient(135deg, #f59e0b15, #ea580c15);
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+      pointer-events: none;
     }
-    
+
+    &:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 12px 24px rgba(245, 158, 11, 0.15);
+
+      &::before {
+        opacity: 1;
+      }
+    }
+
     .update-header {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
-      margin-bottom: 12px;
-      
-      .update-info {
+      margin-bottom: 16px;
+      gap: 12px;
+
+      .update-meta {
         flex: 1;
-        
-        .client-instance {
+        min-width: 0;
+
+        .client-name {
           color: #1e293b;
-          font-size: 16px;
-          font-weight: 600;
-          margin: 0 0 4px 0;
+          font-size: 17px;
+          font-weight: 700;
+          margin: 0 0 6px 0;
+          display: block;
         }
-        
-        .timestamp {
+
+        .instance-name {
           color: #64748b;
+          font-size: 13px;
+          display: block;
+          margin-bottom: 4px;
+          font-weight: 500;
+        }
+
+        .timestamp {
+          color: #94a3b8;
           font-size: 12px;
           display: flex;
           align-items: center;
           gap: 4px;
         }
       }
-      
+
       .update-type {
-        padding: 4px 12px;
-        border-radius: 20px;
-        font-size: 11px;
-        font-weight: 600;
-        text-transform: uppercase;
-        
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: flex-start;
+
+        .type-badge {
+          padding: 6px 12px;
+          border-radius: 8px;
+          font-size: 10px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.5px;
+          box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+          white-space: nowrap;
+        }
+
         &.maintenance {
           background: linear-gradient(135deg, #fef3c7, #fde68a);
           color: #92400e;
         }
-        
+
         &.outage {
           background: linear-gradient(135deg, #fecaca, #fca5a5);
           color: #991b1b;
         }
-        
+
         &.info {
           background: linear-gradient(135deg, #dbeafe, #bfdbfe);
           color: #1e40af;
         }
-        
+
         &.resolved {
           background: linear-gradient(135deg, #d1fae5, #a7f3d0);
           color: #065f46;
         }
       }
     }
-    
-    .update-message {
-      color: #374151;
-      font-size: 14px;
+
+    .request-title {
+      color: #1e293b;
+      font-size: 16px;
+      font-weight: 600;
+      margin: 0 0 12px 0;
       line-height: 1.5;
+    }
+
+    .update-message {
+      color: #475569;
+      font-size: 14px;
+      line-height: 1.6;
       margin: 0;
     }
   `;
@@ -2650,25 +2785,44 @@ const AlertBanner = styled.div`
     const [hoveredTablespace, setHoveredTablespace] = useState(null);
     const [selectedTablespace, setSelectedTablespace] = useState(null);
     const [showModal, setShowModal] = useState(false);
+    const [cachedTablespaces, setCachedTablespaces] = useState(null);
+    const [isRefreshing, setIsRefreshing] = useState(false);
 
     // Modern color scheme
     const statusColors = {
       critical: '#ef4444',
-      warning: '#f59e0b', 
+      warning: '#f59e0b',
       ok: '#10b981'
     };
+
+    // Cache tablespaces data and detect refresh state
+    useEffect(() => {
+      if (tablespaces && tablespaces.data && Array.isArray(tablespaces.data) && tablespaces.data.length > 0) {
+        // We have valid new data
+        setCachedTablespaces(tablespaces);
+        setIsRefreshing(false);
+      } else if (cachedTablespaces && (!tablespaces || !tablespaces.data || tablespaces.data.length === 0)) {
+        // Data is being refreshed (became empty), but we have cached data
+        setIsRefreshing(true);
+      }
+    }, [tablespaces, cachedTablespaces]);
+
+    // Determine which data to display - prefer new data, fallback to cached
+    const displayTablespaces = (tablespaces && tablespaces.data && Array.isArray(tablespaces.data) && tablespaces.data.length > 0)
+      ? tablespaces
+      : cachedTablespaces;
 
     // Process tablespace data with proper error handling
     const processedData = useMemo(() => {
       // Handle undefined, null, or missing data property
-      if (!tablespaces || !tablespaces.data || !Array.isArray(tablespaces.data) || tablespaces.data.length === 0) {
+      if (!displayTablespaces || !displayTablespaces.data || !Array.isArray(displayTablespaces.data) || displayTablespaces.data.length === 0) {
         return { tablespaces: [], summary: { critical: 0, warning: 0, ok: 0 } };
       }
 
-      const data = tablespaces.data.map(item => {
+      const data = displayTablespaces.data.map(item => {
         const usage = item.usage_percentage;
         let status = 'ok';
-        if (usage >= 90) status = 'critical';
+        if (usage >= 96) status = 'critical';
         else if (usage >= 70) status = 'warning';
 
         return {
@@ -2692,19 +2846,19 @@ const AlertBanner = styled.div`
       };
 
       return { tablespaces: filtered, summary };
-    }, [tablespaces?.data, selectedStatus]);
+    }, [displayTablespaces?.data, selectedStatus]);
 
-    // Early return after all hooks
-    if (!tablespaces || !tablespaces.data || !Array.isArray(tablespaces.data) || tablespaces.data.length === 0) {
+    // Early return after all hooks - only if we have no data at all (not even cached)
+    if (!displayTablespaces || !displayTablespaces.data || !Array.isArray(displayTablespaces.data) || displayTablespaces.data.length === 0) {
       return (
         <div style={{ marginBottom: '24px' }}>
           <h3 style={{ margin: '0 0 12px 0', color: '#1e293b', fontSize: '18px', fontWeight: '700' }}>
             Tablespace Usage Overview
           </h3>
-          <div style={{ 
-            background: '#fff', 
-            borderRadius: '12px', 
-            border: '1px solid #e2e8f0', 
+          <div style={{
+            background: '#fff',
+            borderRadius: '12px',
+            border: '1px solid #e2e8f0',
             padding: '40px',
             textAlign: 'center',
             color: '#64748b'
@@ -2719,22 +2873,50 @@ const AlertBanner = styled.div`
       <div style={{
         background: '#fff',
         borderRadius: '12px',
-        border: '1px solid #e2e8f0',
+        border: isRefreshing ? '1px solid #3b82f6' : '1px solid #e2e8f0',
         padding: '16px',
         height: '550px',
-        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
+        boxShadow: isRefreshing ? '0 4px 6px rgba(59, 130, 246, 0.1)' : '0 1px 3px rgba(0, 0, 0, 0.1)',
         display: 'flex',
         flexDirection: 'column',
-        boxSizing: 'border-box'
+        boxSizing: 'border-box',
+        opacity: isRefreshing ? 0.95 : 1,
+        transition: 'all 0.3s ease'
       }}>
         {/* Card Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-          <h3 style={{ margin: 0, color: '#1e293b', fontSize: '16px', fontWeight: '700' }}>
-            Tablespace Usage Overview
-          </h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <h3 style={{ margin: 0, color: '#1e293b', fontSize: '16px', fontWeight: '700' }}>
+              Tablespace Usage Overview
+            </h3>
+            {isRefreshing && (
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '2px 8px',
+                background: '#dbeafe',
+                borderRadius: '12px',
+                fontSize: '11px',
+                color: '#1d4ed8',
+                fontWeight: '500'
+              }}>
+                <span style={{
+                  display: 'inline-block',
+                  width: '10px',
+                  height: '10px',
+                  border: '2px solid #3b82f6',
+                  borderTopColor: 'transparent',
+                  borderRadius: '50%',
+                  animation: 'spin 0.8s linear infinite'
+                }} />
+                Refreshing...
+              </div>
+            )}
+          </div>
           <div style={{ fontSize: '11px', color: '#64748b' }}>
-            Total: {tablespaces.summary?.total_size_gb || 0}GB | 
-            Count: {processedData.tablespaces.length} | 
+            Total: {displayTablespaces.summary?.total_size_gb || 0}GB |
+            Count: {processedData.tablespaces.length} |
             Critical: {processedData.summary.critical}
           </div>
         </div>
@@ -2947,10 +3129,10 @@ const AlertBanner = styled.div`
                   {item.tablespace_name}
                 </div>
                 <div style={{ color: '#64748b' }}>
-                  {item.used_space_mb ? `${(item.used_space_mb / 1024).toFixed(1)} GB` : 'N/A'}
+                  {item.used_space_mb != null ? `${(item.used_space_mb / 1024).toFixed(1)} GB` : 'N/A'}
                 </div>
                 <div style={{ color: '#64748b' }}>
-                  {item.total_space_mb ? `${(item.total_space_mb / 1024).toFixed(1)} GB` : 'N/A'}
+                  {item.total_space_mb != null ? `${(item.total_space_mb / 1024).toFixed(1)} GB` : 'N/A'}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <div style={{
@@ -3698,63 +3880,104 @@ const AlertBanner = styled.div`
           </div>
 
           {/* Long Running Sessions - 50% */}
-          {data?.long_running_sessions?.summary?.total_long_running > 0 && (
-            <div style={{
-              flex: '1',
-              minWidth: 0,
-              background: '#fff',
-              borderRadius: '12px',
-              border: '1px solid #e2e8f0',
-              padding: '24px',
-              boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
-              height: '340px',
-              display: 'flex',
-              flexDirection: 'column'
-            }}>
-              <h3 style={{ margin: '0 0 16px 0', color: '#1e293b', fontSize: '18px', fontWeight: '700' }}>
-                Long Running Sessions ({data.long_running_sessions.summary.total_long_running})
-              </h3>
-              <div style={{ background: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden', flex: '1' }}>
-                <div style={{ maxHeight: '100%', overflowY: 'auto' }}>
-                  {data.long_running_sessions.data.slice(0, 5).map((session, index) => (
-                    <div key={`${session.sid}-${session.serial}-${index}`} style={{ padding: '10px 12px', borderBottom: '1px solid #f1f5f9', fontSize: '13px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                        <div>
-                          <span style={{ fontWeight: '600' }}>SID {session.sid}</span>
-                          <span style={{ marginLeft: '12px', color: '#64748b' }}>{session.username}</span>
+          <div style={{ flex: '1', minWidth: 0 }}>
+            {loading ? (
+              <CardLoadingState minHeight="340px">
+                <div className="loading-dots">
+                  <div className="dot"></div>
+                  <div className="dot"></div>
+                  <div className="dot"></div>
+                </div>
+                <div className="loading-text">Loading long running sessions...</div>
+              </CardLoadingState>
+            ) : data?.long_running_sessions?.summary?.total_long_running > 0 ? (
+              <div style={{
+                background: '#fff',
+                borderRadius: '12px',
+                border: '1px solid #e2e8f0',
+                padding: '24px',
+                boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
+                height: '340px',
+                display: 'flex',
+                flexDirection: 'column'
+              }}>
+                <h3 style={{ margin: '0 0 16px 0', color: '#1e293b', fontSize: '18px', fontWeight: '700' }}>
+                  Long Running Sessions ({data.long_running_sessions.summary.total_long_running})
+                </h3>
+                <div style={{ background: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden', flex: '1' }}>
+                  <div style={{ maxHeight: '100%', overflowY: 'auto' }}>
+                    {data.long_running_sessions.data.slice(0, 5).map((session, index) => (
+                      <div key={`${session.sid}-${session.serial}-${index}`} style={{ padding: '10px 12px', borderBottom: '1px solid #f1f5f9', fontSize: '13px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                          <div>
+                            <span style={{ fontWeight: '600' }}>SID {session.sid}</span>
+                            <span style={{ marginLeft: '12px', color: '#64748b' }}>{session.username}</span>
+                          </div>
+                          <div style={{
+                            color: session.duration_minutes > 120 ? '#dc2626' : '#f59e0b',
+                            fontWeight: '600',
+                            fontSize: '12px'
+                          }}>
+                            {session.duration_minutes.toFixed(0)}min
+                          </div>
                         </div>
-                        <div style={{
-                          color: session.duration_minutes > 120 ? '#dc2626' : '#f59e0b',
-                          fontWeight: '600',
-                          fontSize: '12px'
-                        }}>
-                          {session.duration_minutes.toFixed(0)}min
+                        <div style={{ fontSize: '11px', color: '#64748b' }}>
+                          {session.program}
                         </div>
+                        {session.sql_text && session.sql_text !== 'No SQL available' && (
+                          <div style={{
+                            fontSize: '11px',
+                            color: '#64748b',
+                            fontFamily: 'monospace',
+                            background: '#f8fafc',
+                            padding: '4px 6px',
+                            borderRadius: '3px',
+                            marginTop: '4px',
+                            maxHeight: '40px',
+                            overflow: 'hidden'
+                          }}>
+                            {session.sql_text.substring(0, 80)}...
+                          </div>
+                        )}
                       </div>
-                      <div style={{ fontSize: '11px', color: '#64748b' }}>
-                        {session.program}
-                      </div>
-                      {session.sql_text && session.sql_text !== 'No SQL available' && (
-                        <div style={{
-                          fontSize: '11px',
-                          color: '#64748b',
-                          fontFamily: 'monospace',
-                          background: '#f8fafc',
-                          padding: '4px 6px',
-                          borderRadius: '3px',
-                          marginTop: '4px',
-                          maxHeight: '40px',
-                          overflow: 'hidden'
-                        }}>
-                          {session.sql_text.substring(0, 80)}...
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            ) : (
+              <div style={{
+                background: '#fff',
+                borderRadius: '12px',
+                border: '1px solid #e2e8f0',
+                padding: '24px',
+                boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
+                height: '340px',
+                display: 'flex',
+                flexDirection: 'column'
+              }}>
+                <h3 style={{ margin: '0 0 16px 0', color: '#1e293b', fontSize: '18px', fontWeight: '700' }}>
+                  Long Running Sessions (0)
+                </h3>
+                <div style={{
+                  flex: '1',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#64748b',
+                  textAlign: 'center'
+                }}>
+                  <Shield size={48} style={{ marginBottom: '12px', opacity: 0.5 }} />
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginBottom: '4px' }}>
+                    No Long Running Sessions
+                  </div>
+                  <div style={{ fontSize: '12px' }}>
+                    All sessions are performing optimally
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Storage Statistics & Blocking Sessions Row */}
@@ -3841,56 +4064,53 @@ const AlertBanner = styled.div`
             padding: '24px',
             boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)'
           }}>
-            {/* Header with refresh button */}
+            {/* Header */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <h3 style={{ margin: '0', color: '#1e293b', fontSize: '18px', fontWeight: '700' }}>
                 Blocking Sessions
-                {blockingLoading && (
-                  <span style={{ marginLeft: '8px', fontSize: '12px', color: '#64748b' }}>(Loading...)</span>
-                )}
               </h3>
-              <button
-                onClick={fetchBlockingSessions}
-                disabled={blockingLoading}
-                style={{
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '6px',
-                  padding: '6px 8px',
-                  cursor: blockingLoading ? 'not-allowed' : 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  fontSize: '11px',
-                  color: '#64748b',
-                  transition: 'all 0.2s ease',
-                  opacity: blockingLoading ? 0.6 : 1
-                }}
-                onMouseEnter={(e) => {
-                  if (!blockingLoading) {
-                    e.target.style.background = '#f1f5f9';
-                    e.target.style.borderColor = '#cbd5e1';
-                  }
-                }}
-                onMouseLeave={(e) => {
-                  if (!blockingLoading) {
-                    e.target.style.background = '#f8fafc';
-                    e.target.style.borderColor = '#e2e8f0';
-                  }
-                }}
-              >
-                <span style={{
-                  display: 'inline-block',
-                  width: '12px',
-                  height: '12px',
-                  transform: blockingLoading ? 'rotate(360deg)' : 'rotate(0deg)',
-                  transition: 'transform 0.5s linear'
-                }}>🔄</span>
-                Refresh
-              </button>
             </div>
 
-            {blockingError ? (
+            {blockingLoading ? (
+              <div style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '40px 20px',
+                minHeight: '200px'
+              }}>
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+                  <div style={{
+                    width: '12px',
+                    height: '12px',
+                    background: '#3b82f6',
+                    borderRadius: '50%',
+                    animation: 'pulse-dot 1.4s infinite ease-in-out',
+                    animationDelay: '0s'
+                  }}></div>
+                  <div style={{
+                    width: '12px',
+                    height: '12px',
+                    background: '#3b82f6',
+                    borderRadius: '50%',
+                    animation: 'pulse-dot 1.4s infinite ease-in-out',
+                    animationDelay: '0.2s'
+                  }}></div>
+                  <div style={{
+                    width: '12px',
+                    height: '12px',
+                    background: '#3b82f6',
+                    borderRadius: '50%',
+                    animation: 'pulse-dot 1.4s infinite ease-in-out',
+                    animationDelay: '0.4s'
+                  }}></div>
+                </div>
+                <div style={{ color: '#64748b', fontSize: '14px', fontWeight: '500' }}>
+                  Loading blocking sessions...
+                </div>
+              </div>
+            ) : blockingError ? (
               <div style={{
                 background: '#fef2f2',
                 border: '1px solid #fecaca',
@@ -5082,6 +5302,7 @@ const DBADashboard = ({ user }) => {
     const [ldtInputs, setLdtInputs] = useState({});
     const [ldtLoading, setLdtLoading] = useState(false);
     const [ldtProgress, setLdtProgress] = useState('');
+    const [ldtError, setLdtError] = useState(null);
 
     // Package Modal State
     const [showPackageModal, setShowPackageModal] = useState(false);
@@ -5110,14 +5331,28 @@ const DBADashboard = ({ user }) => {
 
     // Requests State
     const [showRequestsModal, setShowRequestsModal] = useState(false);
+    const [showBounceRequestsModal, setShowBounceRequestsModal] = useState(false);
     const [requests, setRequests] = useState([]);
     const [loadingRequests, setLoadingRequests] = useState(false);
     const [selectedRequest, setSelectedRequest] = useState(null);
+    const [dismissingRequestId, setDismissingRequestId] = useState(null);
 
     const [showActionModal, setShowActionModal] = useState(false);
+    const [showManualBounceModal, setShowManualBounceModal] = useState(false);
+    const [manualBounceStep, setManualBounceStep] = useState(''); // 'stopped' or 'started'
+    const [checkingProcesses, setCheckingProcesses] = useState(false);
+    const [processCheckResult, setProcessCheckResult] = useState(null);
+    const [killingProcesses, setKillingProcesses] = useState(false);
+    const [processCheckMinimized, setProcessCheckMinimized] = useState(false);
     const [actionType, setActionType] = useState('');
     const [actionNotes, setActionNotes] = useState('');
     const [processingAction, setProcessingAction] = useState(false);
+    const [bounceProgress, setBounceProgress] = useState(null);
+    const [progressInterval, setProgressInterval] = useState(null);
+
+    // Separate responsibility and bounce requests
+    const responsibilityRequests = requests.filter(req => req.request_type === 'database_access');
+    const bounceRequests = requests.filter(req => req.request_type !== 'database_access');
 
     // Concurrent Programs State
     const [showConcurrentProgramsModal, setShowConcurrentProgramsModal] = useState(false);
@@ -5304,31 +5539,301 @@ const DBADashboard = ({ user }) => {
       setSelectedRequest(request);
       setActionType(action);
       setActionNotes('');
-      setShowActionModal(true);
+
+      // Check if this is a bounce request (concurrent_manager, application, database, listener)
+      const isBounceRequest = ['concurrent_manager', 'application', 'database', 'listener'].includes(request.request_type);
+
+      // If it's a bounce request and action is accept OR complete (which means continuing the bounce)
+      if (isBounceRequest && (action === 'accept' || action === 'complete')) {
+        // Show manual bounce modal for bounce requests
+        // Don't reset manualBounceStep - preserve the state if reopening the same request
+        if (!selectedRequest || selectedRequest.id !== request.id) {
+          // Only reset if it's a different request
+          setManualBounceStep('');
+          setProcessCheckResult(null);
+        }
+        // If the request is in_progress (service stopped), set the state to 'stopped'
+        if (request.status === 'in_progress' && action === 'complete') {
+          setManualBounceStep('stopped');
+        }
+        setShowManualBounceModal(true);
+      } else {
+        // Show regular action modal for non-bounce requests (like reject, or database_access)
+        setShowActionModal(true);
+      }
     };
 
-    const handleDismissRequest = async (requestId, event) => {
+    const handleDismissRequest = async (requestId, event, requestStatus) => {
+      console.log('🗑️ handleDismissRequest called with requestId:', requestId, 'status:', requestStatus);
+
       // Prevent event bubbling
       if (event) {
         event.stopPropagation();
+        event.preventDefault();
       }
-      
+
+      // Check if request is completed or rejected
+      if (requestStatus !== 'completed' && requestStatus !== 'rejected') {
+        console.log('⚠️ Cannot dismiss incomplete request');
+        setError('Request incomplete. Only completed or rejected requests can be dismissed.');
+        return;
+      }
+
+      // Prevent multiple dismissals
+      if (dismissingRequestId) {
+        console.log('⏳ Already dismissing a request, skipping...');
+        return;
+      }
+
       try {
+        setDismissingRequestId(requestId);
+        console.log('📤 Sending dismiss request to API...');
+
         const response = await api.post(`/api/auth/requests/${requestId}/action/`, {
           action: 'dismiss'
         });
-        
+
+        console.log('📥 Dismiss response:', response.data);
+
         if (response.data.success) {
           // Remove the dismissed request from the local state
-          setRequests(prev => prev.filter(request => request.id !== requestId));
+          console.log('✅ Removing request from state, ID:', requestId);
+          setRequests(prev => {
+            const filtered = prev.filter(request => request.id !== requestId);
+            console.log('📊 Requests before:', prev.length, 'after:', filtered.length);
+            return filtered;
+          });
           setSuccess('Request dismissed successfully');
+          console.log('✅ Request dismissed successfully');
         } else {
+          console.error('❌ API returned success=false:', response.data.error);
           setError('Failed to dismiss request: ' + response.data.error);
         }
       } catch (err) {
-        console.error('Failed to dismiss request:', err);
+        console.error('❌ Failed to dismiss request:', err);
+        console.error('Error details:', {
+          message: err.message,
+          response: err.response?.data,
+          status: err.response?.status
+        });
         const errorMessage = err.response?.data?.error || err.message || 'Failed to dismiss request. Please try again.';
         setError(errorMessage);
+      } finally {
+        setDismissingRequestId(null);
+      }
+    };
+
+    const executeManualBounceAction = async (bounceAction) => {
+      // bounceAction: For database: 'stop_app', 'stop_db', 'start_db', 'start_app'
+      //               For others: 'stop' or 'start'
+      if (!selectedRequest) return;
+
+      try {
+        setProcessingAction(true);
+        setBounceProgress(null);
+
+        // Import API
+        const { apiLongRunning } = await import('../services/api.js');
+        const api = (await import('../services/api.js')).default;
+
+        // Start polling for progress
+        const interval = setInterval(async () => {
+          try {
+            const progressResponse = await api.get(`/api/auth/requests/${selectedRequest.id}/bounce-progress/`);
+            if (progressResponse.data.success) {
+              if (progressResponse.data.progress) {
+                setBounceProgress(progressResponse.data.progress);
+              } else {
+                // Progress is null - operation completed
+                setBounceProgress(null);
+                clearInterval(interval);
+                setProgressInterval(null);
+              }
+            }
+          } catch (error) {
+            console.error('Error fetching bounce progress:', error);
+          }
+        }, 1000); // Poll every 1 second
+        setProgressInterval(interval);
+
+        // Execute the bounce action
+        const response = await apiLongRunning.post(`/api/auth/requests/${selectedRequest.id}/action/`, {
+          action: 'accept',
+          bounce_action: bounceAction,
+          notes: actionNotes
+        });
+
+        // Stop polling
+        if (progressInterval) {
+          clearInterval(progressInterval);
+          setProgressInterval(null);
+        }
+
+        if (response.data.success) {
+          // Update the request in the local state
+          setRequests(prev => prev.map(req =>
+            req.id === selectedRequest.id
+              ? { ...req, ...response.data.request }
+              : req
+          ));
+
+          // Update the step status based on bounce action
+          if (bounceAction === 'stop_app') {
+            setManualBounceStep('app_stopped');
+            setSuccess(`✅ EBS Application stopped successfully!`);
+          } else if (bounceAction === 'stop_db') {
+            setManualBounceStep('db_stopped');
+            setSuccess(`✅ Oracle Database stopped successfully!`);
+          } else if (bounceAction === 'start_db') {
+            setManualBounceStep('db_started');
+            setSuccess(`✅ Oracle Database started successfully!`);
+          } else if (bounceAction === 'start_app') {
+            setManualBounceStep('started');
+            setSuccess(`✅ EBS Application started successfully! Database bounce completed!`);
+
+            // Close modal after final step completes and clear all state
+            setTimeout(() => {
+              setShowManualBounceModal(false);
+              setShowBounceRequestsModal(false);
+              setSelectedRequest(null);
+              setActionType('');
+              setActionNotes('');
+              setBounceProgress(null);
+              setManualBounceStep(''); // Clear state after successful completion
+              setProcessCheckResult(null); // Clear process check results
+              setActiveTab('home');
+            }, 2000);
+          } else if (bounceAction === 'stop') {
+            // For non-database services
+            setManualBounceStep('stopped');
+            setSuccess(`✅ ${getServiceName(selectedRequest.request_type)} stopped successfully!`);
+          } else if (bounceAction === 'start') {
+            // For non-database services
+            setManualBounceStep('started');
+            setSuccess(`✅ ${getServiceName(selectedRequest.request_type)} started successfully!`);
+
+            // Close modal after start completes and clear all state
+            setTimeout(() => {
+              setShowManualBounceModal(false);
+              setShowBounceRequestsModal(false);
+              setSelectedRequest(null);
+              setActionType('');
+              setActionNotes('');
+              setBounceProgress(null);
+              setManualBounceStep(''); // Clear state after successful completion
+              setProcessCheckResult(null); // Clear process check results
+              setActiveTab('home');
+            }, 2000);
+          }
+
+          // Auto-clear success message after 5 seconds
+          setTimeout(() => setSuccess(null), 5000);
+        } else {
+          setError(response.data.error || `Failed to ${bounceAction.replace('_', ' ')} service`);
+        }
+      } catch (err) {
+        console.error('Error processing manual bounce action:', err);
+        setError(err.response?.data?.error || `Failed to ${bounceAction.replace('_', ' ')} service`);
+        // Stop polling on error
+        if (progressInterval) {
+          clearInterval(progressInterval);
+          setProgressInterval(null);
+        }
+      } finally {
+        setProcessingAction(false);
+      }
+    };
+
+    const getServiceName = (requestType) => {
+      const serviceNames = {
+        'concurrent_manager': 'Concurrent Manager',
+        'application': 'EBS Application',
+        'database': 'Oracle Database',
+        'listener': 'Oracle Listener'
+      };
+      return serviceNames[requestType] || 'Service';
+    };
+
+    const checkPendingProcesses = async () => {
+      if (!selectedRequest) return;
+
+      try {
+        setCheckingProcesses(true);
+        setProcessCheckResult(null);
+        setProcessCheckMinimized(false); // Expand when checking again
+
+        const { apiLongRunning } = await import('../services/api.js');
+
+        const response = await apiLongRunning.post(`/api/auth/requests/${selectedRequest.id}/check-processes/`, {
+          request_type: selectedRequest.request_type
+        });
+
+        if (response.data.success) {
+          setProcessCheckResult({
+            processes: response.data.processes || [],
+            count: response.data.count || 0,
+            output: response.data.output || '',
+            timestamp: new Date().toLocaleTimeString()
+          });
+        } else {
+          setError(response.data.error || 'Failed to check processes');
+        }
+      } catch (err) {
+        console.error('Error checking processes:', err);
+        setError(err.response?.data?.error || 'Failed to check processes');
+      } finally {
+        setCheckingProcesses(false);
+      }
+    };
+
+    const forceKillProcesses = async () => {
+      if (!selectedRequest) return;
+
+      // Confirm before force killing
+      const confirmed = window.confirm(
+        '⚠️ WARNING: This will forcefully kill all EBS/CM processes.\n\n' +
+        'This action:\n' +
+        '• Uses kill -9 (SIGKILL)\n' +
+        '• Cannot be undone\n' +
+        '• May cause data corruption if transactions are in progress\n\n' +
+        'Are you sure you want to proceed?'
+      );
+
+      if (!confirmed) return;
+
+      try {
+        setKillingProcesses(true);
+
+        const { apiLongRunning } = await import('../services/api.js');
+
+        const response = await apiLongRunning.post(`/api/auth/requests/${selectedRequest.id}/force-kill/`);
+
+        if (response.data.success) {
+          setSuccess('✅ Force kill executed successfully!');
+
+          // Update process check result to show output
+          setProcessCheckResult(prev => ({
+            ...prev,
+            output: (prev?.output || '') + '\n\n=== FORCE KILL OUTPUT ===\n' + response.data.output,
+            count: 0, // Assume all killed
+            timestamp: new Date().toLocaleTimeString()
+          }));
+
+          // Auto-recheck processes after 3 seconds
+          setTimeout(() => {
+            checkPendingProcesses();
+          }, 3000);
+
+          // Auto-clear success message after 5 seconds
+          setTimeout(() => setSuccess(null), 5000);
+        } else {
+          setError(response.data.error || 'Failed to force kill processes');
+        }
+      } catch (err) {
+        console.error('Error force killing processes:', err);
+        setError(err.response?.data?.error || 'Failed to force kill processes');
+      } finally {
+        setKillingProcesses(false);
       }
     };
 
@@ -5337,30 +5842,96 @@ const DBADashboard = ({ user }) => {
 
       try {
         setProcessingAction(true);
-        const response = await api.post(`/api/auth/requests/${selectedRequest.id}/action/`, {
+        setBounceProgress(null);
+
+        // Check if this is a bounce request (not database_access)
+        const isBounceRequest = selectedRequest.request_type !== 'database_access' && actionType === 'accept';
+
+        // Start polling for progress if it's a bounce request
+        if (isBounceRequest) {
+          const api = (await import('../services/api.js')).default;
+          const interval = setInterval(async () => {
+            try {
+              const progressResponse = await api.get(`/api/auth/requests/${selectedRequest.id}/bounce-progress/`);
+              if (progressResponse.data.success) {
+                if (progressResponse.data.progress) {
+                  setBounceProgress(progressResponse.data.progress);
+                } else {
+                  // Progress is null - operation completed, clear state and stop polling
+                  setBounceProgress(null);
+                  clearInterval(interval);
+                  setProgressInterval(null);
+                }
+              }
+            } catch (error) {
+              console.error('Error fetching bounce progress:', error);
+            }
+          }, 1000); // Poll every 1 second
+          setProgressInterval(interval);
+        }
+
+        // Use apiLongRunning for responsibility assignment and other long-running operations
+        // Import dynamically to avoid affecting other parts of the code
+        const { apiLongRunning } = await import('../services/api.js');
+
+        const response = await apiLongRunning.post(`/api/auth/requests/${selectedRequest.id}/action/`, {
           action: actionType,
           notes: actionNotes
         });
 
+        // Stop polling
+        if (progressInterval) {
+          clearInterval(progressInterval);
+          setProgressInterval(null);
+        }
+
         if (response.data.success) {
           // Update the request in the local state
-          setRequests(prev => prev.map(req => 
-            req.id === selectedRequest.id 
+          setRequests(prev => prev.map(req =>
+            req.id === selectedRequest.id
               ? { ...req, ...response.data.request }
               : req
           ));
-          
-          setSuccess(`Request ${actionType === 'accept' ? 'accepted' : actionType === 'reject' ? 'rejected' : 'completed'} successfully`);
+
+          // Show success notification for bounce operations
+          if (isBounceRequest) {
+            const serviceNames = {
+              'concurrent_manager': 'Concurrent Manager',
+              'application': 'EBS Application',
+              'database': 'Oracle Database',
+              'listener': 'Oracle Listener'
+            };
+            const serviceName = serviceNames[selectedRequest.request_type] || 'Service';
+            setSuccess(`✅ ${serviceName} bounce completed successfully!`);
+
+            // Auto-clear success message after 8 seconds
+            setTimeout(() => setSuccess(null), 8000);
+          } else {
+            setSuccess(response.data.message || `Request ${actionType}ed successfully`);
+            setTimeout(() => setSuccess(null), 5000);
+          }
+
+          // Close all modals and clear state
           setShowActionModal(false);
+          setShowBounceRequestsModal(false);  // Close Bounce Requests modal
           setSelectedRequest(null);
           setActionType('');
           setActionNotes('');
+          setBounceProgress(null);
+
+          // Switch to home tab to show the success notification
+          setActiveTab('home');
         } else {
           setError(response.data.error || `Failed to ${actionType} request`);
         }
       } catch (err) {
         console.error('Error processing request action:', err);
         setError(err.response?.data?.error || `Failed to ${actionType} request`);
+        // Stop polling on error
+        if (progressInterval) {
+          clearInterval(progressInterval);
+          setProgressInterval(null);
+        }
       } finally {
         setProcessingAction(false);
       }
@@ -5490,15 +6061,25 @@ Do you want to continue?`
       }
     };
 
-    const handleLogout = () => {
-      // Clear all authentication and connection data
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('refreshToken');
-      localStorage.removeItem('connectedDatabase');
-      localStorage.removeItem('connectionTimestamps');
-      window.location.href = '/login';
+    const handleLogout = async () => {
+      try {
+        // Call logout API to deactivate session on server
+        await api.post('/api/auth/logout/', {
+          refresh_token: localStorage.getItem('refreshToken')
+        });
+      } catch (err) {
+        console.error('Logout API error:', err);
+        // Continue with logout even if API call fails
+      } finally {
+        // Clear all authentication and connection data
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        localStorage.removeItem('accessToken');
+        localStorage.removeItem('refreshToken');
+        localStorage.removeItem('connectedDatabase');
+        localStorage.removeItem('connectionTimestamps');
+        window.location.href = '/login';
+      }
     };
 
     // Fetch registered clients and their databases
@@ -5541,29 +6122,34 @@ Do you want to continue?`
           // Convert to array and filter out clients with no instances
           const clientsArray = Object.values(clientsMap).filter(client => client.instances.length > 0);
           setClients(clientsArray);
-          
+
           console.log('Registered clients loaded:', clientsArray);
-          
+
           if (clientsArray.length === 0) {
             console.warn('No clients found in database response');
             // Set fallback data
-            setClients([
-              { name: 'Sample Client', instances: ['PROD', 'DEV'] }
-            ]);
+            const fallbackClients = [{ name: 'Sample Client', instances: ['PROD', 'DEV'] }];
+            setClients(fallbackClients);
+            // Auto-set the first (only) client name
+            setNewUpdate(prev => ({ ...prev, clientName: fallbackClients[0].name }));
+          } else {
+            // Auto-set the first (only) client name
+            setNewUpdate(prev => ({ ...prev, clientName: clientsArray[0].name }));
           }
         } else {
           console.warn('No databases found in API response');
-          setClients([
-            { name: 'Sample Client', instances: ['PROD', 'DEV'] }
-          ]);
+          const fallbackClients = [{ name: 'Sample Client', instances: ['PROD', 'DEV'] }];
+          setClients(fallbackClients);
+          // Auto-set the first (only) client name
+          setNewUpdate(prev => ({ ...prev, clientName: fallbackClients[0].name }));
         }
       } catch (err) {
         console.error('Error fetching registered clients:', err);
         // Fallback to sample data if API fails
-        setClients([
-          { name: 'Sample Client 1', instances: ['PROD', 'DEV'] },
-          { name: 'Sample Client 2', instances: ['MAIN', 'TEST'] }
-        ]);
+        const fallbackClients = [{ name: 'Sample Client', instances: ['PROD', 'DEV'] }];
+        setClients(fallbackClients);
+        // Auto-set the first (only) client name
+        setNewUpdate(prev => ({ ...prev, clientName: fallbackClients[0].name }));
         console.log('Using fallback client data due to API error');
       } finally {
         setLoadingClients(false);
@@ -5703,11 +6289,15 @@ Do you want to continue?`
     const renderHomeContent = () => (
       <>
         <StatsGrid>
-          <StatCard accent="#3b82f6">
+          <StatCard
+            accent="#3b82f6"
+            clickable={true}
+            onClick={() => setShowBounceRequestsModal(true)}
+          >
             <div className="stat-header">
               <div className="stat-info">
-                <p className="title">Total Databases</p>
-                <p className="value">{databases?.length || 0}</p>
+                <p className="title">Bounce Requests</p>
+                <p className="value">{bounceRequests.filter(r => r.status === 'pending').length}</p>
               </div>
               <div className="icon">
                 <Database size={24} />
@@ -5715,19 +6305,19 @@ Do you want to continue?`
             </div>
             <div className="stat-trend">
               <TrendingUp size={12} />
-              +2 this month
+              View All Requests
             </div>
           </StatCard>
 
-          <StatCard 
-            accent="#f59e0b" 
+          <StatCard
+            accent="#f59e0b"
             clickable={true}
             onClick={() => setShowRequestsModal(true)}
           >
             <div className="stat-header">
               <div className="stat-info">
-                <p className="title">User Requests</p>
-                <p className="value">{requests.filter(r => r.status === 'pending').length}</p>
+                <p className="title">Responsibility Requests</p>
+                <p className="value">{responsibilityRequests.filter(r => r.status === 'pending').length}</p>
               </div>
               <div className="icon">
                 <User size={24} />
@@ -5967,13 +6557,13 @@ Do you want to continue?`
     const executeFndloadCommand = useCallback(async () => {
         try {
             if (!selectedFndloadType) {
-                setError('Please select an FNDLOAD type.');
+                setLdtError('Please select an FNDLOAD type.');
                 return;
             }
 
             const connectedDb = databases.find(db => db.id === connectedDatabase);
             if (!connectedDb) {
-                setError('No connected database found. Please connect to a database first.');
+                setLdtError('No connected database found. Please connect to a database first.');
                 return;
             }
 
@@ -5981,21 +6571,20 @@ Do you want to continue?`
             const requiredInputs = getRequiredInputsForType(selectedFndloadType);
             for (const input of requiredInputs) {
                 if (!ldtInputs[input] || !ldtInputs[input].trim()) {
-                    setError(`Please enter ${input}`);
+                    setLdtError(`Please enter ${input}`);
                     return;
                 }
             }
 
             if (!ldtInputs.ldt_file || !ldtInputs.ldt_file.trim()) {
-                setError('Please enter LDT filename');
+                setLdtError('Please enter LDT filename');
                 return;
             }
 
             const { apiLdt } = await import('../services/api.js');
 
             setLdtLoading(true);
-            setError(null);
-            setSuccess(null);
+            setLdtError(null);
             setLdtProgress('Executing FNDLOAD command...');
 
             const response = await apiLdt.post('/api/auth/execute-fndload-command/', {
@@ -6034,7 +6623,7 @@ Do you want to continue?`
                         setSuccess(`LDT file ${response.data.ldt_filename} downloaded successfully!`);
                     } catch (downloadError) {
                         console.error('Download error:', downloadError);
-                        setError(`Failed to download file: ${downloadError.message}`);
+                        setLdtError(`Failed to download file: ${downloadError.message}`);
                     }
                 }
 
@@ -6043,13 +6632,17 @@ Do you want to continue?`
                 setShowLdtModal(false);
                 setSelectedFndloadType('');
                 setLdtInputs({});
+                setLdtError(null);
             } else {
-                setError(response.data.error || 'Failed to execute FNDLOAD command');
+                setLdtError(response.data.error || 'Failed to execute FNDLOAD command');
                 setLdtProgress('');
             }
         } catch (err) {
             console.error('Error executing FNDLOAD command:', err);
-            setError(err.response?.data?.error || err.message || 'Failed to execute FNDLOAD command');
+            console.log('Error response data:', err.response?.data);
+            const errorMsg = err.response?.data?.error || err.message || 'Failed to execute FNDLOAD command';
+            console.log('Setting ldtError to:', errorMsg);
+            setLdtError(errorMsg);
             setLdtProgress('');
         } finally {
             setLdtLoading(false);
@@ -7222,16 +7815,15 @@ Do you want to continue?`
         `}</style>
         <Header>
           <Logo>
-            <div className="icon">
-              <Database size={22} />
-            </div>
-            <div className="brand">
-              <h1 className="name">DB GENIE</h1>
-              <p className="tagline">Database Management Platform</p>
-            </div>
+            <img
+              src={gbLogo}
+              alt="GapBlue Software Labs"
+              className="logo-image"
+            />
           </Logo>
 
           <HeaderRight>
+            <ConcurrentSessionIndicator />
             {activeTab === 'home' && (
               <SearchBox>
                 <Search className="search-icon" />
@@ -7254,7 +7846,7 @@ Do you want to continue?`
                 </div>
                 <div className="user-info">
                   <div className="name">{user?.first_name} {user?.last_name}</div>
-                  <div className="role">{user?.department || 'DBA'}</div>
+                  <div className="role">DBA</div>
                 </div>
                 <ChevronDown size={16} className="chevron" />
               </UserMenuButton>
@@ -7469,51 +8061,26 @@ Do you want to continue?`
                     </div>
                   </UpdateTypeSelector>
                   
-                  <FormGrid>
-                    <FormGroup>
-                      <label>
-                        <User size={16} />
-                        Client Name *
-                      </label>
-                      <select 
-                        value={newUpdate.clientName} 
-                        onChange={(e) => handleUpdateInputChange('clientName', e.target.value)}
-                        disabled={loadingClients}
-                      >
-                        <option value="">
-                          {loadingClients ? 'Loading clients...' : 'Select Client'}
+                  <FormGroup>
+                    <label>
+                      <Database size={16} />
+                      Instance Name *
+                    </label>
+                    <select
+                      value={newUpdate.instanceName}
+                      onChange={(e) => handleUpdateInputChange('instanceName', e.target.value)}
+                      disabled={loadingClients}
+                    >
+                      <option value="">
+                        {loadingClients ? 'Loading instances...' : 'Select Instance'}
+                      </option>
+                      {clients.length > 0 && clients[0].instances.map(instance => (
+                        <option key={instance} value={instance}>
+                          {instance}
                         </option>
-                        {clients.map(client => (
-                          <option key={client.name} value={client.name}>
-                            {client.name} ({client.instances.length} instance{client.instances.length !== 1 ? 's' : ''})
-                          </option>
-                        ))}
-                      </select>
-                    </FormGroup>
-                    
-                    <FormGroup>
-                      <label>
-                        <Database size={16} />
-                        Instance Name *
-                      </label>
-                      <select 
-                        value={newUpdate.instanceName} 
-                        onChange={(e) => handleUpdateInputChange('instanceName', e.target.value)}
-                        disabled={!newUpdate.clientName || loadingClients}
-                      >
-                        <option value="">
-                          {!newUpdate.clientName ? 'Select client first' : 'Select Instance'}
-                        </option>
-                        {newUpdate.clientName && 
-                          clients.find(c => c.name === newUpdate.clientName)?.instances.map(instance => (
-                            <option key={instance} value={instance}>
-                              {instance}
-                            </option>
-                          ))
-                        }
-                      </select>
-                    </FormGroup>
-                  </FormGrid>
+                      ))}
+                    </select>
+                  </FormGroup>
                   
                   <FormGroup>
                     <label>
@@ -7529,9 +8096,9 @@ Do you want to continue?`
                   </FormGroup>
                   
                   <div style={{ display: 'flex', justifyContent: 'center', marginTop: '8px' }}>
-                    <SendButton 
+                    <SendButton
                       onClick={handleSendUpdate}
-                      disabled={sendingUpdate || !newUpdate.clientName || !newUpdate.instanceName || !newUpdate.message.trim()}
+                      disabled={sendingUpdate || !newUpdate.instanceName || !newUpdate.message.trim()}
                     >
                       {sendingUpdate ? (
                         <>
@@ -7550,11 +8117,46 @@ Do you want to continue?`
                 
                 {/* Recent Updates List */}
                 <UpdatesList>
-                  <div className="section-title">
-                    <Activity size={20} />
-                    Recent Updates ({clientUpdates.length})
+                  <div className="section-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <Activity size={20} />
+                      Recent Updates ({clientUpdates.length})
+                    </div>
+                    {clientUpdates.length > 0 && (
+                      <button
+                        onClick={handleClearUpdates}
+                        style={{
+                          padding: '6px 12px',
+                          border: '1px solid #e5e7eb',
+                          background: 'white',
+                          color: '#64748b',
+                          borderRadius: '6px',
+                          cursor: 'pointer',
+                          fontSize: '12px',
+                          fontWeight: '500',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          transition: 'all 0.2s ease'
+                        }}
+                        onMouseEnter={(e) => {
+                          e.target.style.background = '#fef2f2';
+                          e.target.style.borderColor = '#fecaca';
+                          e.target.style.color = '#dc2626';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.target.style.background = 'white';
+                          e.target.style.borderColor = '#e5e7eb';
+                          e.target.style.color = '#64748b';
+                        }}
+                        title="Clear all updates from your view (developers will still see them)"
+                      >
+                        <X size={12} />
+                        Clear All
+                      </button>
+                    )}
                   </div>
-                  
+
                   {clientUpdates.length === 0 ? (
                     <EmptyState>
                       <Bell className="icon" />
@@ -7594,39 +8196,41 @@ Do you want to continue?`
               <UpdatesModalHeader>
                 <h2>
                   <div className="icon">
-                    <User size={20} />
+                    <User size={22} />
                   </div>
-                  User Requests
+                  Responsibility Requests
                 </h2>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: '10px', alignItems: 'center', position: 'relative', zIndex: 1 }}>
                   <button
                     onClick={fetchRequests}
                     disabled={loadingRequests}
                     style={{
-                      width: '40px',
-                      height: '40px',
+                      width: '44px',
+                      height: '44px',
                       border: 'none',
-                      background: 'transparent',
-                      borderRadius: '8px',
+                      background: 'rgba(255, 255, 255, 0.15)',
+                      borderRadius: '10px',
                       cursor: loadingRequests ? 'not-allowed' : 'pointer',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      transition: 'all 0.2s ease',
+                      transition: 'all 0.3s ease',
                       opacity: loadingRequests ? 0.7 : 1
                     }}
                     onMouseEnter={(e) => {
                       if (!loadingRequests) {
-                        e.target.style.background = 'rgba(255, 255, 255, 0.2)';
+                        e.target.style.background = 'rgba(255, 255, 255, 0.25)';
+                        e.target.style.transform = 'scale(1.05)';
                       }
                     }}
                     onMouseLeave={(e) => {
-                      e.target.style.background = 'transparent';
+                      e.target.style.background = 'rgba(255, 255, 255, 0.15)';
+                      e.target.style.transform = 'scale(1)';
                     }}
                     title="Refresh requests"
                   >
-                    <RotateCw 
-                      size={18} 
+                    <RotateCw
+                      size={20}
                       color="white"
                       style={{
                         animation: loadingRequests ? 'spin 1s linear infinite' : 'none'
@@ -7636,26 +8240,28 @@ Do you want to continue?`
                   <button
                     onClick={() => setShowRequestsModal(false)}
                     style={{
-                      width: '40px',
-                      height: '40px',
+                      width: '44px',
+                      height: '44px',
                       border: 'none',
-                      background: 'transparent',
-                      borderRadius: '8px',
+                      background: 'rgba(255, 255, 255, 0.15)',
+                      borderRadius: '10px',
                       cursor: 'pointer',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      transition: 'all 0.2s ease'
+                      transition: 'all 0.3s ease'
                     }}
                     onMouseEnter={(e) => {
-                      e.target.style.background = 'rgba(255, 255, 255, 0.2)';
+                      e.target.style.background = 'rgba(255, 255, 255, 0.25)';
+                      e.target.style.transform = 'scale(1.05)';
                     }}
                     onMouseLeave={(e) => {
-                      e.target.style.background = 'transparent';
+                      e.target.style.background = 'rgba(255, 255, 255, 0.15)';
+                      e.target.style.transform = 'scale(1)';
                     }}
                     title="Close modal"
                   >
-                    <X size={20} color="white" />
+                    <X size={22} color="white" />
                   </button>
                 </div>
               </UpdatesModalHeader>
@@ -7673,13 +8279,13 @@ Do you want to continue?`
                       />
                       <p>Loading requests...</p>
                     </div>
-                  ) : requests.length === 0 ? (
+                  ) : responsibilityRequests.length === 0 ? (
                     <div style={{ textAlign: 'center', padding: '40px' }}>
                       <User size={48} style={{ opacity: 0.3, marginBottom: '16px' }} />
-                      <p>No user requests found</p>
+                      <p>No responsibility requests found</p>
                     </div>
                   ) : (
-                    requests.map(request => (
+                    responsibilityRequests.map(request => (
                       <UpdateItem key={request.id} priority={request.priority}>
                         <div className="update-header">
                           <div className="update-meta">
@@ -7691,19 +8297,8 @@ Do you want to continue?`
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <div className="update-type">
-                              <span 
-                                className="type-badge" 
-                                style={{
-                                  background: request.priority === 'critical' ? '#dc2626' :
-                                            request.priority === 'high' ? '#ea580c' :
-                                            request.priority === 'medium' ? '#d97706' : '#65a30d',
-                                  color: 'white'
-                                }}
-                              >
-                                {request.priority?.toUpperCase() || 'MEDIUM'}
-                              </span>
-                              <span 
-                                className="type-badge" 
+                              <span
+                                className="type-badge"
                                 style={{
                                   background: request.status === 'completed' ? '#16a34a' :
                                             request.status === 'in_progress' ? '#2563eb' :
@@ -7715,30 +8310,66 @@ Do you want to continue?`
                               </span>
                             </div>
                             <button
-                              onClick={(e) => handleDismissRequest(request.id, e)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                e.preventDefault();
+                                console.log('Dismiss button clicked for request:', request.id, 'status:', request.status);
+                                handleDismissRequest(request.id, e, request.status);
+                              }}
+                              disabled={dismissingRequestId === request.id || (request.status !== 'completed' && request.status !== 'rejected')}
                               style={{
-                                background: 'transparent',
-                                border: 'none',
-                                color: '#9ca3af',
-                                cursor: 'pointer',
-                                padding: '4px',
-                                borderRadius: '4px',
+                                background: dismissingRequestId === request.id
+                                  ? '#e2e8f0'
+                                  : (request.status !== 'completed' && request.status !== 'rejected')
+                                    ? '#f8fafc'
+                                    : 'rgba(0, 0, 0, 0.03)',
+                                border: '1px solid rgba(0, 0, 0, 0.08)',
+                                color: dismissingRequestId === request.id
+                                  ? '#64748b'
+                                  : (request.status !== 'completed' && request.status !== 'rejected')
+                                    ? '#cbd5e1'
+                                    : '#94a3b8',
+                                cursor: dismissingRequestId === request.id || (request.status !== 'completed' && request.status !== 'rejected')
+                                  ? 'not-allowed'
+                                  : 'pointer',
+                                padding: '6px',
+                                borderRadius: '8px',
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                transition: 'all 0.2s ease'
+                                transition: 'all 0.3s ease',
+                                pointerEvents: 'all',
+                                opacity: dismissingRequestId === request.id || (request.status !== 'completed' && request.status !== 'rejected') ? 0.4 : 1
                               }}
                               onMouseEnter={(e) => {
-                                e.target.style.background = 'rgba(239, 68, 68, 0.1)';
-                                e.target.style.color = '#ef4444';
+                                if (dismissingRequestId !== request.id && (request.status === 'completed' || request.status === 'rejected')) {
+                                  e.currentTarget.style.background = 'linear-gradient(135deg, #fecaca, #fca5a5)';
+                                  e.currentTarget.style.color = '#991b1b';
+                                  e.currentTarget.style.borderColor = '#dc2626';
+                                  e.currentTarget.style.transform = 'scale(1.05)';
+                                }
                               }}
                               onMouseLeave={(e) => {
-                                e.target.style.background = 'transparent';
-                                e.target.style.color = '#9ca3af';
+                                if (dismissingRequestId !== request.id && (request.status === 'completed' || request.status === 'rejected')) {
+                                  e.currentTarget.style.background = 'rgba(0, 0, 0, 0.03)';
+                                  e.currentTarget.style.color = '#94a3b8';
+                                  e.currentTarget.style.borderColor = 'rgba(0, 0, 0, 0.08)';
+                                  e.currentTarget.style.transform = 'scale(1)';
+                                }
                               }}
-                              title="Dismiss this request"
+                              title={
+                                dismissingRequestId === request.id
+                                  ? "Dismissing..."
+                                  : (request.status !== 'completed' && request.status !== 'rejected')
+                                    ? "Request incomplete - Only completed or rejected requests can be dismissed"
+                                    : "Dismiss this request"
+                              }
                             >
-                              <X size={16} />
+                              {dismissingRequestId === request.id ? (
+                                <RotateCw size={16} style={{ pointerEvents: 'none', animation: 'spin 1s linear infinite' }} />
+                              ) : (
+                                <X size={16} style={{ pointerEvents: 'none' }} />
+                              )}
                             </button>
                           </div>
                         </div>
@@ -7758,37 +8389,72 @@ Do you want to continue?`
                             gap: '8px 16px',
                             fontSize: '13px'
                           }}>
-                            <div style={{ fontWeight: '600', color: '#374151' }}>Service Type:</div>
-                            <div style={{ color: '#6b7280' }}>
-                              {request.request_type === 'forms' && '🔧 Forms Server Listener'}
-                              {request.request_type === 'ebs' && '🏢 EBS Application'}
-                              {request.request_type === 'database' && '🗄️ Oracle Database'}
-                              {request.request_type === 'concurrent_manager' && '⚙️ Concurrent Manager'}
-                              {request.request_type === 'gsm' && '📡 GSM Services'}
-                              {request.request_type === 'http_server' && '🌐 HTTP Server'}
-                              {request.request_type === 'http_server_process_manager' && '🔄 HTTP Server Process Manager'}
-                              {!['forms', 'ebs', 'database', 'concurrent_manager', 'gsm', 'http_server', 'http_server_process_manager'].includes(request.request_type) && request.request_type}
-                            </div>
+                            {/* Service Type */}
+                            {request.request_type && request.request_type !== 'database_access' && (
+                              <>
+                                <div style={{ fontWeight: '600', color: '#374151' }}>Service Type:</div>
+                                <div style={{ color: '#6b7280' }}>
+                                  {request.request_type === 'forms' && '🔧 Forms Server Listener'}
+                                  {request.request_type === 'application' && '🏢 EBS Application'}
+                                  {request.request_type === 'database' && '🗄️ Oracle Database'}
+                                  {request.request_type === 'concurrent_manager' && '⚙️ Concurrent Manager'}
+                                  {request.request_type === 'http_server' && '🌐 Oacore services'}
+                                  {request.request_type === 'http_server_process_manager' && '🔄 HTTP Server Process Manager (OPMN)'}
+                                  {!['forms', 'application', 'database', 'concurrent_manager', 'http_server', 'http_server_process_manager'].includes(request.request_type) && request.request_type}
+                                </div>
+                              </>
+                            )}
 
-                            <div style={{ fontWeight: '600', color: '#374151' }}>Database Instance:</div>
+                            {/* Database Instance */}
+                            <div style={{ fontWeight: '600', color: '#374151' }}>Database:</div>
                             <div style={{ color: '#6b7280' }}>
                               {request.description?.includes('Database: ')
-                                ? request.description.split('Database: ')[1]?.split(' -')[0] || 'Unknown'
+                                ? request.description.split('Database: ')[1]?.split(' ')[0]?.split('\n')[0] || 'Unknown'
                                 : 'Not specified'
                               }
                             </div>
 
-                            <div style={{ fontWeight: '600', color: '#374151' }}>Request Type:</div>
-                            <div style={{ color: '#6b7280' }}>Service Restart Request</div>
+                            {/* Responsibility (if present) */}
+                            {request.description?.includes('Responsibility: ') && (
+                              <>
+                                <div style={{ fontWeight: '600', color: '#374151' }}>Responsibility:</div>
+                                <div style={{ color: '#6b7280' }}>
+                                  {request.description.split('Responsibility: ')[1]?.split('\n')[0]?.split('Key:')[0]?.trim() || 'N/A'}
+                                </div>
+                              </>
+                            )}
 
+                            {/* Application (if present) */}
+                            {request.description?.includes('Application: ') && (
+                              <>
+                                <div style={{ fontWeight: '600', color: '#374151' }}>Application:</div>
+                                <div style={{ color: '#6b7280' }}>
+                                  {request.description.split('Application: ')[1]?.split('\n')[0]?.split('Database:')[0]?.trim() || 'N/A'}
+                                </div>
+                              </>
+                            )}
+
+                            {/* Department */}
                             <div style={{ fontWeight: '600', color: '#374151' }}>Department:</div>
                             <div style={{ color: '#6b7280' }}>{request.user_department || 'Not specified'}</div>
                           </div>
                         </div>
 
-                        {/* Description if it contains additional info */}
-                        {request.description && !request.description.includes('Request to restart') && (
-                          <p className="update-message" style={{ marginTop: '8px' }}>{request.description}</p>
+                        {/* Justification (simplified) */}
+                        {request.description?.includes('Justification: ') && (
+                          <div style={{
+                            marginTop: '8px',
+                            padding: '10px',
+                            background: '#fffbeb',
+                            borderLeft: '3px solid #f59e0b',
+                            borderRadius: '4px',
+                            fontSize: '13px',
+                            color: '#92400e'
+                          }}>
+                            <strong>Justification:</strong> {
+                              request.description.split('Justification: ')[1]?.split('ACCESS PERIOD')[0]?.trim() || 'Not provided'
+                            }
+                          </div>
                         )}
                         
                         {/* Access Period Information */}
@@ -7849,77 +8515,509 @@ Do you want to continue?`
                         {/* Action Buttons */}
                         {request.status === 'pending' || request.status === 'in_progress' ? (
                           <div style={{
-                            marginTop: '12px',
+                            marginTop: '16px',
                             display: 'flex',
-                            gap: '8px',
+                            gap: '10px',
                             justifyContent: 'flex-end'
                           }}>
                             {request.status === 'pending' && (
                               <button
-                                onClick={() => handleRequestAction(request, 'accept')}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  console.log('Approve clicked for request:', request.id);
+                                  handleRequestAction(request, 'accept');
+                                }}
                                 style={{
-                                  padding: '6px 12px',
-                                  background: '#2563eb',
+                                  padding: '10px 20px',
+                                  background: 'linear-gradient(135deg, #f59e0b, #d97706)',
                                   color: 'white',
                                   border: 'none',
-                                  borderRadius: '4px',
-                                  fontSize: '12px',
+                                  borderRadius: '10px',
+                                  fontSize: '13px',
                                   cursor: 'pointer',
-                                  fontWeight: '500'
+                                  fontWeight: '600',
+                                  boxShadow: '0 4px 6px rgba(245, 158, 11, 0.3)',
+                                  transition: 'all 0.3s ease',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  position: 'relative',
+                                  zIndex: 10
                                 }}
-                                onMouseEnter={(e) => e.target.style.background = '#1d4ed8'}
-                                onMouseLeave={(e) => e.target.style.background = '#2563eb'}
+                                onMouseEnter={(e) => {
+                                  e.currentTarget.style.transform = 'translateY(-2px)';
+                                  e.currentTarget.style.boxShadow = '0 6px 12px rgba(245, 158, 11, 0.4)';
+                                }}
+                                onMouseLeave={(e) => {
+                                  e.currentTarget.style.transform = 'translateY(0)';
+                                  e.currentTarget.style.boxShadow = '0 4px 6px rgba(245, 158, 11, 0.3)';
+                                }}
                               >
-                                Accept
+                                ✓ Approve
                               </button>
                             )}
-                            
+
                             <button
-                              onClick={() => handleRequestAction(request, 'reject')}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                console.log('Reject clicked for request:', request.id);
+                                handleRequestAction(request, 'reject');
+                              }}
                               style={{
-                                padding: '6px 12px',
-                                background: '#dc2626',
+                                padding: '10px 20px',
+                                background: 'linear-gradient(135deg, #dc2626, #b91c1c)',
                                 color: 'white',
                                 border: 'none',
-                                borderRadius: '4px',
-                                fontSize: '12px',
+                                borderRadius: '10px',
+                                fontSize: '13px',
                                 cursor: 'pointer',
-                                fontWeight: '500'
+                                fontWeight: '600',
+                                boxShadow: '0 4px 6px rgba(220, 38, 38, 0.3)',
+                                transition: 'all 0.3s ease',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                position: 'relative',
+                                zIndex: 10
                               }}
-                              onMouseEnter={(e) => e.target.style.background = '#b91c1c'}
-                              onMouseLeave={(e) => e.target.style.background = '#dc2626'}
+                              onMouseEnter={(e) => {
+                                e.currentTarget.style.transform = 'translateY(-2px)';
+                                e.currentTarget.style.boxShadow = '0 6px 12px rgba(220, 38, 38, 0.4)';
+                              }}
+                              onMouseLeave={(e) => {
+                                e.currentTarget.style.transform = 'translateY(0)';
+                                e.currentTarget.style.boxShadow = '0 4px 6px rgba(220, 38, 38, 0.3)';
+                              }}
                             >
-                              Reject
+                              ✕ Reject
                             </button>
-                            
+
                             {request.status === 'in_progress' && (
                               <button
-                                onClick={() => handleRequestAction(request, 'complete')}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  console.log('Complete clicked for request:', request.id);
+                                  handleRequestAction(request, 'complete');
+                                }}
                                 style={{
-                                  padding: '6px 12px',
-                                  background: '#16a34a',
+                                  padding: '10px 20px',
+                                  background: 'linear-gradient(135deg, #16a34a, #15803d)',
                                   color: 'white',
                                   border: 'none',
-                                  borderRadius: '4px',
-                                  fontSize: '12px',
+                                  borderRadius: '10px',
+                                  fontSize: '13px',
                                   cursor: 'pointer',
-                                  fontWeight: '500'
+                                  fontWeight: '600',
+                                  boxShadow: '0 4px 6px rgba(22, 163, 74, 0.3)',
+                                  transition: 'all 0.3s ease',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  position: 'relative',
+                                  zIndex: 10
                                 }}
-                                onMouseEnter={(e) => e.target.style.background = '#15803d'}
-                                onMouseLeave={(e) => e.target.style.background = '#16a34a'}
+                                onMouseEnter={(e) => {
+                                  e.currentTarget.style.transform = 'translateY(-2px)';
+                                  e.currentTarget.style.boxShadow = '0 6px 12px rgba(22, 163, 74, 0.4)';
+                                }}
+                                onMouseLeave={(e) => {
+                                  e.currentTarget.style.transform = 'translateY(0)';
+                                  e.currentTarget.style.boxShadow = '0 4px 6px rgba(22, 163, 74, 0.3)';
+                                }}
                               >
-                                Mark Complete
+                                ✓ Complete
                               </button>
                             )}
                           </div>
                         ) : (
                           <div style={{
-                            marginTop: '8px',
+                            marginTop: '12px',
+                            padding: '8px 12px',
+                            background: 'linear-gradient(135deg, #f8fafc, #f1f5f9)',
+                            borderRadius: '8px',
                             fontSize: '12px',
-                            color: '#6b7280',
-                            fontStyle: 'italic'
+                            color: '#64748b',
+                            fontWeight: '500',
+                            border: '1px solid #e2e8f0'
                           }}>
-                            {request.resolved_by ? `Handled by ${request.resolved_by}` : 'Request completed'}
+                            {request.resolved_by ? `✓ Handled by ${request.resolved_by}` : '✓ Request completed'}
+                          </div>
+                        )}
+                      </UpdateItem>
+                    ))
+                  )}
+                </UpdatesList>
+              </UpdatesModalBody>
+            </UpdatesModalContent>
+          </UpdatesModalOverlay>
+        )}
+
+        {/* Bounce Requests Modal */}
+        {showBounceRequestsModal && (
+          <UpdatesModalOverlay onClick={(e) => e.target === e.currentTarget && setShowBounceRequestsModal(false)}>
+            <UpdatesModalContent>
+              <UpdatesModalHeader>
+                <h2>
+                  <div className="icon">
+                    <Database size={22} />
+                  </div>
+                  Bounce Requests
+                </h2>
+                <div style={{ display: 'flex', gap: '10px', alignItems: 'center', position: 'relative', zIndex: 1 }}>
+                  <button
+                    onClick={fetchRequests}
+                    disabled={loadingRequests}
+                    style={{
+                      width: '44px',
+                      height: '44px',
+                      border: 'none',
+                      background: 'rgba(255, 255, 255, 0.15)',
+                      borderRadius: '10px',
+                      cursor: loadingRequests ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      transition: 'all 0.3s ease',
+                      opacity: loadingRequests ? 0.7 : 1
+                    }}
+                    onMouseEnter={(e) => {
+                      if (!loadingRequests) {
+                        e.target.style.background = 'rgba(255, 255, 255, 0.25)';
+                        e.target.style.transform = 'scale(1.05)';
+                      }
+                    }}
+                    onMouseLeave={(e) => {
+                      e.target.style.background = 'rgba(255, 255, 255, 0.15)';
+                      e.target.style.transform = 'scale(1)';
+                    }}
+                    title="Refresh requests"
+                  >
+                    <RotateCw
+                      size={20}
+                      color="white"
+                      style={{
+                        animation: loadingRequests ? 'spin 1s linear infinite' : 'none'
+                      }}
+                    />
+                  </button>
+                  <button
+                    onClick={() => setShowBounceRequestsModal(false)}
+                    style={{
+                      width: '44px',
+                      height: '44px',
+                      border: 'none',
+                      background: 'rgba(255, 255, 255, 0.15)',
+                      borderRadius: '10px',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      transition: 'all 0.3s ease'
+                    }}
+                    onMouseEnter={(e) => {
+                      e.target.style.background = 'rgba(255, 255, 255, 0.25)';
+                      e.target.style.transform = 'scale(1.05)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.target.style.background = 'rgba(255, 255, 255, 0.15)';
+                      e.target.style.transform = 'scale(1)';
+                    }}
+                    title="Close modal"
+                  >
+                    <X size={22} color="white" />
+                  </button>
+                </div>
+              </UpdatesModalHeader>
+
+              <UpdatesModalBody>
+                <UpdatesList>
+                  {loadingRequests ? (
+                    <div style={{ textAlign: 'center', padding: '40px' }}>
+                      <RotateCw
+                        size={24}
+                        style={{
+                          animation: 'spin 1s linear infinite',
+                          marginBottom: '16px'
+                        }}
+                      />
+                      <p>Loading requests...</p>
+                    </div>
+                  ) : bounceRequests.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '40px' }}>
+                      <Database size={48} style={{ opacity: 0.3, marginBottom: '16px' }} />
+                      <p>No bounce requests found</p>
+                    </div>
+                  ) : (
+                    bounceRequests.map(request => (
+                      <UpdateItem key={request.id} priority={request.priority}>
+                        <div className="update-header">
+                          <div className="update-meta">
+                            <span className="client-name">{request.user_name || `${request.user_first_name} ${request.user_last_name}`}</span>
+                            <span className="instance-name">{request.user_email}</span>
+                            <span className="timestamp">
+                              {new Date(request.created_at).toLocaleString()}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <div className="update-type">
+                              <span
+                                className="type-badge"
+                                style={{
+                                  background: request.status === 'completed' ? '#16a34a' :
+                                            request.status === 'in_progress' ? '#2563eb' :
+                                            request.status === 'rejected' ? '#dc2626' : '#ca8a04',
+                                  color: 'white'
+                                }}
+                              >
+                                {request.status?.toUpperCase().replace('_', ' ') || 'PENDING'}
+                              </span>
+                            </div>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                e.preventDefault();
+                                console.log('Dismiss button clicked for request:', request.id, 'status:', request.status);
+                                handleDismissRequest(request.id, e, request.status);
+                              }}
+                              disabled={dismissingRequestId === request.id || (request.status !== 'completed' && request.status !== 'rejected')}
+                              style={{
+                                background: dismissingRequestId === request.id
+                                  ? '#e2e8f0'
+                                  : (request.status !== 'completed' && request.status !== 'rejected')
+                                    ? '#f8fafc'
+                                    : 'rgba(0, 0, 0, 0.03)',
+                                border: '1px solid rgba(0, 0, 0, 0.08)',
+                                color: dismissingRequestId === request.id
+                                  ? '#64748b'
+                                  : (request.status !== 'completed' && request.status !== 'rejected')
+                                    ? '#cbd5e1'
+                                    : '#94a3b8',
+                                cursor: dismissingRequestId === request.id || (request.status !== 'completed' && request.status !== 'rejected')
+                                  ? 'not-allowed'
+                                  : 'pointer',
+                                padding: '6px',
+                                borderRadius: '8px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                transition: 'all 0.3s ease',
+                                pointerEvents: 'all',
+                                opacity: dismissingRequestId === request.id || (request.status !== 'completed' && request.status !== 'rejected') ? 0.4 : 1
+                              }}
+                              onMouseEnter={(e) => {
+                                if (dismissingRequestId !== request.id && (request.status === 'completed' || request.status === 'rejected')) {
+                                  e.currentTarget.style.background = 'linear-gradient(135deg, #fecaca, #fca5a5)';
+                                  e.currentTarget.style.color = '#991b1b';
+                                  e.currentTarget.style.borderColor = '#dc2626';
+                                  e.currentTarget.style.transform = 'scale(1.05)';
+                                }
+                              }}
+                              onMouseLeave={(e) => {
+                                if (dismissingRequestId !== request.id && (request.status === 'completed' || request.status === 'rejected')) {
+                                  e.currentTarget.style.background = 'rgba(0, 0, 0, 0.03)';
+                                  e.currentTarget.style.color = '#94a3b8';
+                                  e.currentTarget.style.borderColor = 'rgba(0, 0, 0, 0.08)';
+                                  e.currentTarget.style.transform = 'scale(1)';
+                                }
+                              }}
+                              title={
+                                dismissingRequestId === request.id
+                                  ? "Dismissing..."
+                                  : (request.status !== 'completed' && request.status !== 'rejected')
+                                    ? "Request incomplete - Only completed or rejected requests can be dismissed"
+                                    : "Dismiss this request"
+                              }
+                            >
+                              {dismissingRequestId === request.id ? (
+                                <RotateCw size={16} style={{ pointerEvents: 'none', animation: 'spin 1s linear infinite' }} />
+                              ) : (
+                                <X size={16} style={{ pointerEvents: 'none' }} />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                        <h4 className="request-title">{request.title}</h4>
+
+                        {/* Request Details */}
+                        <div style={{
+                          marginTop: '8px',
+                          padding: '12px',
+                          background: '#f8fafc',
+                          borderRadius: '6px',
+                          border: '1px solid #e2e8f0'
+                        }}>
+                          <div style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'auto 1fr',
+                            gap: '8px 16px',
+                            fontSize: '13px'
+                          }}>
+                            {/* Service Type */}
+                            {request.request_type && (
+                              <>
+                                <div style={{ fontWeight: '600', color: '#374151' }}>Service Type:</div>
+                                <div style={{ color: '#6b7280' }}>
+                                  {request.request_type === 'forms' && '🔧 Forms Server Listener'}
+                                  {request.request_type === 'application' && '🏢 EBS Application'}
+                                  {request.request_type === 'database' && '🗄️ Oracle Database'}
+                                  {request.request_type === 'concurrent_manager' && '⚙️ Concurrent Manager'}
+                                  {request.request_type === 'http_server' && '🌐 Oacore services'}
+                                  {request.request_type === 'http_server_process_manager' && '🔄 HTTP Server Process Manager (OPMN)'}
+                                  {!['forms', 'application', 'database', 'concurrent_manager', 'http_server', 'http_server_process_manager'].includes(request.request_type) && request.request_type}
+                                </div>
+                              </>
+                            )}
+
+                            {/* Database Instance */}
+                            <div style={{ fontWeight: '600', color: '#374151' }}>Database:</div>
+                            <div style={{ color: '#6b7280' }}>
+                              {request.description?.includes('Database: ')
+                                ? request.description.split('Database: ')[1]?.split(' ')[0]?.split('\n')[0] || 'Unknown'
+                                : 'Not specified'
+                              }
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="request-type" style={{
+                          marginTop: '8px',
+                          fontSize: '12px',
+                          color: '#6b7280',
+                          textTransform: 'uppercase',
+                          fontWeight: '500'
+                        }}>
+                          {request.request_type?.replace('_', ' ')} Request
+                        </div>
+
+                        {/* Action Buttons */}
+                        {request.status === 'pending' || request.status === 'in_progress' ? (
+                          <div style={{
+                            marginTop: '16px',
+                            display: 'flex',
+                            gap: '10px',
+                            justifyContent: 'flex-end'
+                          }}>
+                            {request.status === 'pending' && (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  console.log('Approve clicked for request:', request.id);
+                                  handleRequestAction(request, 'accept');
+                                }}
+                                style={{
+                                  padding: '10px 20px',
+                                  background: 'linear-gradient(135deg, #3b82f6, #2563eb)',
+                                  color: 'white',
+                                  border: 'none',
+                                  borderRadius: '10px',
+                                  fontSize: '13px',
+                                  cursor: 'pointer',
+                                  fontWeight: '600',
+                                  boxShadow: '0 4px 6px rgba(59, 130, 246, 0.3)',
+                                  transition: 'all 0.3s ease',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  position: 'relative',
+                                  zIndex: 10
+                                }}
+                                onMouseEnter={(e) => {
+                                  e.currentTarget.style.transform = 'translateY(-2px)';
+                                  e.currentTarget.style.boxShadow = '0 6px 12px rgba(59, 130, 246, 0.4)';
+                                }}
+                                onMouseLeave={(e) => {
+                                  e.currentTarget.style.transform = 'translateY(0)';
+                                  e.currentTarget.style.boxShadow = '0 4px 6px rgba(59, 130, 246, 0.3)';
+                                }}
+                              >
+                                ✓ Approve
+                              </button>
+                            )}
+
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                console.log('Reject clicked for request:', request.id);
+                                handleRequestAction(request, 'reject');
+                              }}
+                              style={{
+                                padding: '10px 20px',
+                                background: 'linear-gradient(135deg, #dc2626, #b91c1c)',
+                                color: 'white',
+                                border: 'none',
+                                borderRadius: '10px',
+                                fontSize: '13px',
+                                cursor: 'pointer',
+                                fontWeight: '600',
+                                boxShadow: '0 4px 6px rgba(220, 38, 38, 0.3)',
+                                transition: 'all 0.3s ease',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                position: 'relative',
+                                zIndex: 10
+                              }}
+                              onMouseEnter={(e) => {
+                                e.currentTarget.style.transform = 'translateY(-2px)';
+                                e.currentTarget.style.boxShadow = '0 6px 12px rgba(220, 38, 38, 0.4)';
+                              }}
+                              onMouseLeave={(e) => {
+                                e.currentTarget.style.transform = 'translateY(0)';
+                                e.currentTarget.style.boxShadow = '0 4px 6px rgba(220, 38, 38, 0.3)';
+                              }}
+                            >
+                              ✕ Reject
+                            </button>
+
+                            {request.status === 'in_progress' && (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  console.log('Complete clicked for request:', request.id);
+                                  handleRequestAction(request, 'complete');
+                                }}
+                                style={{
+                                  padding: '10px 20px',
+                                  background: 'linear-gradient(135deg, #16a34a, #15803d)',
+                                  color: 'white',
+                                  border: 'none',
+                                  borderRadius: '10px',
+                                  fontSize: '13px',
+                                  cursor: 'pointer',
+                                  fontWeight: '600',
+                                  boxShadow: '0 4px 6px rgba(22, 163, 74, 0.3)',
+                                  transition: 'all 0.3s ease',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  position: 'relative',
+                                  zIndex: 10
+                                }}
+                                onMouseEnter={(e) => {
+                                  e.currentTarget.style.transform = 'translateY(-2px)';
+                                  e.currentTarget.style.boxShadow = '0 6px 12px rgba(22, 163, 74, 0.4)';
+                                }}
+                                onMouseLeave={(e) => {
+                                  e.currentTarget.style.transform = 'translateY(0)';
+                                  e.currentTarget.style.boxShadow = '0 4px 6px rgba(22, 163, 74, 0.3)';
+                                }}
+                              >
+                                ✓ Complete
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div style={{
+                            marginTop: '12px',
+                            padding: '8px 12px',
+                            background: 'linear-gradient(135deg, #f8fafc, #f1f5f9)',
+                            borderRadius: '8px',
+                            fontSize: '12px',
+                            color: '#64748b',
+                            fontWeight: '500',
+                            border: '1px solid #e2e8f0'
+                          }}>
+                            {request.resolved_by ? `✓ Handled by ${request.resolved_by}` : '✓ Request completed'}
                           </div>
                         )}
                       </UpdateItem>
@@ -7938,76 +9036,221 @@ Do you want to continue?`
               <UpdatesModalHeader>
                 <h2>
                   <div className="icon">
-                    <User size={20} />
+                    <User size={22} />
                   </div>
                   Confirm Action
                 </h2>
                 <button
                   onClick={() => setShowActionModal(false)}
                   style={{
-                    width: '40px',
-                    height: '40px',
+                    width: '44px',
+                    height: '44px',
                     border: 'none',
-                    background: 'transparent',
-                    borderRadius: '8px',
+                    background: 'rgba(255, 255, 255, 0.15)',
+                    borderRadius: '10px',
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    transition: 'all 0.2s ease'
+                    transition: 'all 0.3s ease',
+                    position: 'relative',
+                    zIndex: 1
                   }}
                   onMouseEnter={(e) => {
-                    e.target.style.background = 'rgba(255, 255, 255, 0.2)';
+                    e.target.style.background = 'rgba(255, 255, 255, 0.25)';
+                    e.target.style.transform = 'scale(1.05)';
                   }}
                   onMouseLeave={(e) => {
-                    e.target.style.background = 'transparent';
+                    e.target.style.background = 'rgba(255, 255, 255, 0.15)';
+                    e.target.style.transform = 'scale(1)';
                   }}
                   title="Close modal"
                 >
-                  <X size={20} color="white" />
+                  <X size={22} color="white" />
                 </button>
               </UpdatesModalHeader>
               
               <UpdatesModalBody>
-                <div style={{ padding: '20px' }}>
-                  <h3 style={{ marginBottom: '16px' }}>
-                    {actionType === 'accept' && 'Accept Request'}
-                    {actionType === 'reject' && 'Reject Request'}
-                    {actionType === 'complete' && 'Complete Request'}
+                <div style={{ padding: '24px' }}>
+                  <h3 style={{
+                    marginBottom: '20px',
+                    fontSize: '20px',
+                    fontWeight: '700',
+                    color: '#1e293b',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px'
+                  }}>
+                    {actionType === 'accept' && '✓ Approve Request'}
+                    {actionType === 'reject' && '✕ Reject Request'}
+                    {actionType === 'complete' && '✓ Complete Request'}
                   </h3>
-                  
-                  <p style={{ marginBottom: '16px', color: '#6b7280' }}>
-                    Are you sure you want to {actionType} this request?
+
+                  <p style={{
+                    marginBottom: '24px',
+                    color: '#64748b',
+                    fontSize: '15px',
+                    lineHeight: '1.6'
+                  }}>
+                    Are you sure you want to {actionType === 'accept' ? 'approve' : actionType} this request? This action will be recorded.
                   </p>
-                  
-                  <div style={{ marginBottom: '16px' }}>
-                    <strong>Request:</strong> {selectedRequest?.title}
+
+                  <div style={{
+                    marginBottom: '20px',
+                    padding: '16px',
+                    background: 'linear-gradient(135deg, #fffbeb, #fef3c7)',
+                    borderRadius: '12px',
+                    border: '2px solid #fbbf24'
+                  }}>
+                    <div style={{
+                      fontWeight: '600',
+                      color: '#78350f',
+                      marginBottom: '8px',
+                      fontSize: '13px',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.5px'
+                    }}>
+                      Request Details
+                    </div>
+                    <div style={{
+                      color: '#92400e',
+                      fontSize: '15px',
+                      fontWeight: '600',
+                      marginBottom: '12px'
+                    }}>
+                      {selectedRequest?.title}
+                    </div>
+                    <div style={{
+                      color: '#92400e',
+                      fontSize: '14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px'
+                    }}>
+                      <span style={{ fontWeight: '600' }}>Requested by:</span>
+                      {selectedRequest?.user_first_name} {selectedRequest?.user_last_name}
+                      <span style={{
+                        padding: '2px 8px',
+                        background: 'rgba(120, 53, 15, 0.1)',
+                        borderRadius: '6px',
+                        fontSize: '12px',
+                        fontWeight: '500'
+                      }}>
+                        {selectedRequest?.user_email}
+                      </span>
+                    </div>
                   </div>
-                  
-                  <div style={{ marginBottom: '16px' }}>
-                    <strong>User:</strong> {selectedRequest?.user_first_name} {selectedRequest?.user_last_name} ({selectedRequest?.user_email})
-                  </div>
-                  
-                  <div style={{ marginBottom: '16px' }}>
-                    <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500' }}>
-                      Notes (optional):
+
+                  <div style={{ marginBottom: '24px' }}>
+                    <label style={{
+                      display: 'block',
+                      marginBottom: '10px',
+                      fontWeight: '600',
+                      color: '#1e293b',
+                      fontSize: '14px'
+                    }}>
+                      📝 Notes (optional)
                     </label>
                     <textarea
                       value={actionNotes}
                       onChange={(e) => setActionNotes(e.target.value)}
-                      placeholder={`Add notes about ${actionType === 'accept' ? 'acceptance' : actionType === 'reject' ? 'rejection' : 'completion'}...`}
+                      placeholder={`Add notes about ${actionType === 'accept' ? 'approval' : actionType === 'reject' ? 'rejection' : 'completion'}...`}
                       rows={3}
                       style={{
                         width: '100%',
-                        padding: '8px',
-                        border: '1px solid #e2e8f0',
-                        borderRadius: '4px',
+                        padding: '12px 16px',
+                        border: '2px solid #e2e8f0',
+                        borderRadius: '10px',
                         fontSize: '14px',
-                        resize: 'vertical'
+                        resize: 'vertical',
+                        fontFamily: 'inherit',
+                        transition: 'all 0.2s ease',
+                        outline: 'none'
                       }}
+                      onFocus={(e) => e.target.style.borderColor = '#f59e0b'}
+                      onBlur={(e) => e.target.style.borderColor = '#e2e8f0'}
                     />
                   </div>
-                  
+
+                  {/* Real-time Progress Display */}
+                  {bounceProgress && (
+                    <div style={{
+                      marginBottom: '24px',
+                      padding: '20px',
+                      background: 'linear-gradient(135deg, #f0f9ff, #e0f2fe)',
+                      borderRadius: '12px',
+                      border: '2px solid #3b82f6'
+                    }}>
+                      <div style={{
+                        fontWeight: '600',
+                        color: '#1e40af',
+                        marginBottom: '12px',
+                        fontSize: '14px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px'
+                      }}>
+                        <div style={{
+                          width: '8px',
+                          height: '8px',
+                          background: '#3b82f6',
+                          borderRadius: '50%',
+                          animation: 'pulse 1.5s ease-in-out infinite'
+                        }} />
+                        ⚙️ Bounce Operation in Progress
+                      </div>
+
+                      {/* Progress Bar */}
+                      <div style={{
+                        width: '100%',
+                        height: '8px',
+                        background: '#dbeafe',
+                        borderRadius: '10px',
+                        overflow: 'hidden',
+                        marginBottom: '12px'
+                      }}>
+                        <div style={{
+                          width: `${bounceProgress.percentage || 0}%`,
+                          height: '100%',
+                          background: 'linear-gradient(90deg, #3b82f6, #2563eb)',
+                          borderRadius: '10px',
+                          transition: 'width 0.3s ease'
+                        }} />
+                      </div>
+
+                      {/* Progress Message */}
+                      <div style={{
+                        color: '#1e40af',
+                        fontSize: '14px',
+                        fontWeight: '500',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px'
+                      }}>
+                        <span style={{
+                          padding: '4px 10px',
+                          background: 'rgba(59, 130, 246, 0.1)',
+                          borderRadius: '6px',
+                          fontSize: '13px',
+                          fontWeight: '600'
+                        }}>
+                          {bounceProgress.percentage}%
+                        </span>
+                        {bounceProgress.message}
+                      </div>
+
+                      {/* Step indicator */}
+                      <div style={{
+                        marginTop: '8px',
+                        color: '#60a5fa',
+                        fontSize: '12px',
+                        fontStyle: 'italic'
+                      }}>
+                        Step {bounceProgress.step}/15
+                      </div>
+                    </div>
+                  )}
+
                   <div style={{
                     display: 'flex',
                     gap: '12px',
@@ -8017,43 +9260,919 @@ Do you want to continue?`
                       onClick={() => setShowActionModal(false)}
                       disabled={processingAction}
                       style={{
-                        padding: '8px 16px',
-                        background: '#6b7280',
-                        color: 'white',
-                        border: 'none',
-                        borderRadius: '4px',
+                        padding: '12px 24px',
+                        background: 'linear-gradient(135deg, #f1f5f9, #e2e8f0)',
+                        color: '#475569',
+                        border: '2px solid #cbd5e1',
+                        borderRadius: '10px',
                         cursor: processingAction ? 'not-allowed' : 'pointer',
-                        opacity: processingAction ? 0.7 : 1
+                        opacity: processingAction ? 0.5 : 1,
+                        fontWeight: '600',
+                        fontSize: '14px',
+                        transition: 'all 0.3s ease'
                       }}
+                      onMouseEnter={(e) => !processingAction && (e.target.style.background = 'linear-gradient(135deg, #e2e8f0, #cbd5e1)')}
+                      onMouseLeave={(e) => !processingAction && (e.target.style.background = 'linear-gradient(135deg, #f1f5f9, #e2e8f0)')}
                     >
                       Cancel
                     </button>
-                    
+
                     <button
                       onClick={executeRequestAction}
                       disabled={processingAction}
                       style={{
-                        padding: '8px 16px',
-                        background: actionType === 'reject' ? '#dc2626' : 
-                                   actionType === 'complete' ? '#16a34a' : '#2563eb',
+                        padding: '12px 24px',
+                        background: actionType === 'reject'
+                          ? 'linear-gradient(135deg, #dc2626, #b91c1c)'
+                          : actionType === 'complete'
+                            ? 'linear-gradient(135deg, #16a34a, #15803d)'
+                            : 'linear-gradient(135deg, #f59e0b, #d97706)',
                         color: 'white',
                         border: 'none',
-                        borderRadius: '4px',
+                        borderRadius: '10px',
                         cursor: processingAction ? 'not-allowed' : 'pointer',
                         opacity: processingAction ? 0.7 : 1,
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '8px'
+                        gap: '8px',
+                        fontWeight: '600',
+                        fontSize: '14px',
+                        boxShadow: actionType === 'reject'
+                          ? '0 4px 6px rgba(220, 38, 38, 0.3)'
+                          : actionType === 'complete'
+                            ? '0 4px 6px rgba(22, 163, 74, 0.3)'
+                            : '0 4px 6px rgba(245, 158, 11, 0.3)',
+                        transition: 'all 0.3s ease'
                       }}
+                      onMouseEnter={(e) => !processingAction && (e.target.style.transform = 'translateY(-2px)')}
+                      onMouseLeave={(e) => !processingAction && (e.target.style.transform = 'translateY(0)')}
                     >
                       {processingAction && (
                         <RotateCw size={16} style={{ animation: 'spin 1s linear infinite' }} />
                       )}
-                      {actionType === 'accept' && 'Accept'}
-                      {actionType === 'reject' && 'Reject'}
-                      {actionType === 'complete' && 'Complete'}
+                      {actionType === 'accept' && '✓ Approve'}
+                      {actionType === 'reject' && '✕ Reject'}
+                      {actionType === 'complete' && '✓ Complete'}
                     </button>
                   </div>
+                </div>
+              </UpdatesModalBody>
+            </UpdatesModalContent>
+          </UpdatesModalOverlay>
+        )}
+
+        {/* Manual Bounce Modal - Stop and Start */}
+        {showManualBounceModal && (
+          <UpdatesModalOverlay onClick={(e) => e.target === e.currentTarget && !processingAction && setShowManualBounceModal(false)}>
+            <UpdatesModalContent style={{ maxWidth: '900px', width: '90%' }}>
+              <UpdatesModalHeader>
+                <h2>
+                  <div className="icon">
+                    <User size={22} />
+                  </div>
+                  Manual Service Bounce Control
+                </h2>
+                <button
+                  onClick={() => {
+                    if (!processingAction) {
+                      setShowManualBounceModal(false);
+                      // Don't clear manualBounceStep or processCheckResult - preserve state for reopening
+                      setBounceProgress(null);
+                    }
+                  }}
+                  disabled={processingAction}
+                  style={{
+                    width: '44px',
+                    height: '44px',
+                    border: 'none',
+                    background: 'rgba(255, 255, 255, 0.15)',
+                    borderRadius: '10px',
+                    cursor: processingAction ? 'not-allowed' : 'pointer',
+                    opacity: processingAction ? 0.5 : 1,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transition: 'all 0.3s ease',
+                    position: 'relative',
+                    zIndex: 1
+                  }}
+                  onMouseEnter={(e) => {
+                    if (!processingAction) {
+                      e.target.style.background = 'rgba(255, 255, 255, 0.25)';
+                      e.target.style.transform = 'scale(1.05)';
+                    }
+                  }}
+                  onMouseLeave={(e) => {
+                    if (!processingAction) {
+                      e.target.style.background = 'rgba(255, 255, 255, 0.15)';
+                      e.target.style.transform = 'scale(1)';
+                    }
+                  }}
+                  title="Close modal"
+                >
+                  <X size={22} color="white" />
+                </button>
+              </UpdatesModalHeader>
+
+              <UpdatesModalBody>
+                <div style={{ padding: '24px' }}>
+                  <h3 style={{
+                    marginBottom: '20px',
+                    fontSize: '20px',
+                    fontWeight: '700',
+                    color: '#1e293b',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px'
+                  }}>
+                    ⚙️ {getServiceName(selectedRequest?.request_type)} Bounce
+                  </h3>
+
+                  <p style={{
+                    marginBottom: '24px',
+                    color: '#64748b',
+                    fontSize: '15px',
+                    lineHeight: '1.6'
+                  }}>
+                    {selectedRequest?.request_type === 'database' ? (
+                      <>
+                        Manually control the 4-step database bounce process: <strong>1) Stop Application</strong> → <strong>2) Stop Database</strong> → <strong>3) Start Database</strong> → <strong>4) Start Application</strong>. You can verify at each step before proceeding.
+                      </>
+                    ) : (
+                      <>
+                        Manually control the service bounce process. Click <strong>Stop</strong> to stop the service, then click <strong>Start</strong> to restart it.
+                      </>
+                    )}
+                  </p>
+
+                  <div style={{
+                    marginBottom: '20px',
+                    padding: '16px',
+                    background: 'linear-gradient(135deg, #fffbeb, #fef3c7)',
+                    borderRadius: '12px',
+                    border: '2px solid #fbbf24'
+                  }}>
+                    <div style={{
+                      fontWeight: '600',
+                      color: '#78350f',
+                      marginBottom: '8px',
+                      fontSize: '13px',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.5px'
+                    }}>
+                      Request Details
+                    </div>
+                    <div style={{
+                      color: '#92400e',
+                      fontSize: '15px',
+                      fontWeight: '600',
+                      marginBottom: '12px'
+                    }}>
+                      {selectedRequest?.title}
+                    </div>
+                    <div style={{
+                      color: '#92400e',
+                      fontSize: '14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px'
+                    }}>
+                      <span style={{ fontWeight: '600' }}>Requested by:</span>
+                      {selectedRequest?.user_first_name} {selectedRequest?.user_last_name}
+                      <span style={{
+                        padding: '2px 8px',
+                        background: 'rgba(120, 53, 15, 0.1)',
+                        borderRadius: '6px',
+                        fontSize: '12px',
+                        fontWeight: '500'
+                      }}>
+                        {selectedRequest?.user_email}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Real-time Progress Display */}
+                  {bounceProgress && (
+                    <div style={{
+                      marginBottom: '24px',
+                      padding: '20px',
+                      background: 'linear-gradient(135deg, #f0f9ff, #e0f2fe)',
+                      borderRadius: '12px',
+                      border: '2px solid #3b82f6'
+                    }}>
+                      <div style={{
+                        fontWeight: '600',
+                        color: '#1e40af',
+                        marginBottom: '12px',
+                        fontSize: '14px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px'
+                      }}>
+                        <div style={{
+                          width: '8px',
+                          height: '8px',
+                          background: '#3b82f6',
+                          borderRadius: '50%',
+                          animation: 'pulse 1.5s ease-in-out infinite'
+                        }} />
+                        ⚙️ Operation in Progress
+                      </div>
+
+                      {/* Progress Bar */}
+                      <div style={{
+                        width: '100%',
+                        height: '8px',
+                        background: '#dbeafe',
+                        borderRadius: '10px',
+                        overflow: 'hidden',
+                        marginBottom: '12px'
+                      }}>
+                        <div style={{
+                          width: `${bounceProgress.percentage || 0}%`,
+                          height: '100%',
+                          background: 'linear-gradient(90deg, #3b82f6, #2563eb)',
+                          borderRadius: '10px',
+                          transition: 'width 0.3s ease'
+                        }} />
+                      </div>
+
+                      {/* Progress Message */}
+                      <div style={{
+                        color: '#1e40af',
+                        fontSize: '14px',
+                        fontWeight: '500',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px'
+                      }}>
+                        <span style={{
+                          padding: '4px 10px',
+                          background: 'rgba(59, 130, 246, 0.1)',
+                          borderRadius: '6px',
+                          fontSize: '13px',
+                          fontWeight: '600'
+                        }}>
+                          {bounceProgress.percentage}%
+                        </span>
+                        {bounceProgress.message}
+                      </div>
+
+                      {/* Step indicator */}
+                      <div style={{
+                        marginTop: '8px',
+                        color: '#60a5fa',
+                        fontSize: '12px',
+                        fontStyle: 'italic'
+                      }}>
+                        Step {bounceProgress.step}/10
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Status indicator */}
+                  {manualBounceStep && (
+                    <div style={{
+                      marginBottom: '24px',
+                      padding: '16px',
+                      background:
+                        (manualBounceStep === 'stopped' || manualBounceStep === 'app_stopped' || manualBounceStep === 'db_stopped')
+                        ? 'linear-gradient(135deg, #fee2e2, #fecaca)'
+                        : 'linear-gradient(135deg, #d1fae5, #a7f3d0)',
+                      borderRadius: '12px',
+                      border:
+                        (manualBounceStep === 'stopped' || manualBounceStep === 'app_stopped' || manualBounceStep === 'db_stopped')
+                        ? '2px solid #ef4444'
+                        : '2px solid #10b981',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '12px'
+                    }}>
+                      <div style={{
+                        fontSize: '24px'
+                      }}>
+                        {(manualBounceStep === 'stopped' || manualBounceStep === 'app_stopped' || manualBounceStep === 'db_stopped') ? '🛑' : '✅'}
+                      </div>
+                      <div>
+                        <div style={{
+                          fontWeight: '600',
+                          color: (manualBounceStep === 'stopped' || manualBounceStep === 'app_stopped' || manualBounceStep === 'db_stopped') ? '#991b1b' : '#065f46',
+                          fontSize: '14px',
+                          marginBottom: '4px'
+                        }}>
+                          {manualBounceStep === 'app_stopped' ? 'Step 1 Complete: Application Stopped' :
+                           manualBounceStep === 'db_stopped' ? 'Step 2 Complete: Database Stopped' :
+                           manualBounceStep === 'db_started' ? 'Step 3 Complete: Database Started' :
+                           manualBounceStep === 'stopped' ? 'Service Stopped Successfully' :
+                           'Service Started Successfully'}
+                        </div>
+                        <div style={{
+                          color: (manualBounceStep === 'stopped' || manualBounceStep === 'app_stopped' || manualBounceStep === 'db_stopped') ? '#b91c1c' : '#047857',
+                          fontSize: '13px'
+                        }}>
+                          {manualBounceStep === 'app_stopped' ? 'Ready to stop database.' :
+                           manualBounceStep === 'db_stopped' ? 'Ready to start database.' :
+                           manualBounceStep === 'db_started' ? 'Ready to start application.' :
+                           manualBounceStep === 'stopped' ? 'You can now start the service when ready.' :
+                           'Bounce operation completed!'}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Check Processes Section - Only show when stopped */}
+                  {manualBounceStep === 'stopped' && (
+                    <div style={{
+                      marginBottom: '24px',
+                      padding: '20px',
+                      background: 'linear-gradient(135deg, #f0f9ff, #e0f2fe)',
+                      borderRadius: '12px',
+                      border: '2px solid #3b82f6'
+                    }}>
+                      <div style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        marginBottom: processCheckResult ? '20px' : '0'
+                      }}>
+                        <div style={{
+                          fontWeight: '600',
+                          color: '#1e40af',
+                          fontSize: '15px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px'
+                        }}>
+                          🔍 Verify All Processes Stopped
+                        </div>
+                        <button
+                          onClick={checkPendingProcesses}
+                          disabled={checkingProcesses}
+                          style={{
+                            padding: '10px 20px',
+                            background: checkingProcesses
+                              ? 'linear-gradient(135deg, #9ca3af, #6b7280)'
+                              : 'linear-gradient(135deg, #3b82f6, #2563eb)',
+                            color: 'white',
+                            border: 'none',
+                            borderRadius: '8px',
+                            cursor: checkingProcesses ? 'not-allowed' : 'pointer',
+                            fontWeight: '600',
+                            fontSize: '14px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            transition: 'all 0.3s ease',
+                            boxShadow: '0 2px 4px rgba(59, 130, 246, 0.2)'
+                          }}
+                          onMouseEnter={(e) => {
+                            if (!checkingProcesses) {
+                              e.target.style.transform = 'translateY(-2px)';
+                              e.target.style.boxShadow = '0 4px 8px rgba(59, 130, 246, 0.3)';
+                            }
+                          }}
+                          onMouseLeave={(e) => {
+                            if (!checkingProcesses) {
+                              e.target.style.transform = 'translateY(0)';
+                              e.target.style.boxShadow = '0 2px 4px rgba(59, 130, 246, 0.2)';
+                            }
+                          }}
+                        >
+                          {checkingProcesses && (
+                            <RotateCw size={16} style={{ animation: 'spin 1s linear infinite' }} />
+                          )}
+                          {checkingProcesses ? 'Checking...' : 'Check Processes'}
+                        </button>
+                      </div>
+
+                      {/* Process Check Results */}
+                      {processCheckResult && (
+                        <div style={{
+                          marginTop: '16px'
+                        }}>
+                          {/* Status Summary */}
+                          <div style={{
+                            padding: '16px',
+                            background: processCheckResult.count === 0
+                              ? 'linear-gradient(135deg, #d1fae5, #a7f3d0)'
+                              : 'linear-gradient(135deg, #fee2e2, #fecaca)',
+                            borderRadius: '10px',
+                            border: processCheckResult.count === 0
+                              ? '2px solid #10b981'
+                              : '2px solid #ef4444',
+                            marginBottom: '16px',
+                            position: 'relative'
+                          }}>
+                            {/* Minimize/Expand button */}
+                            <button
+                              onClick={() => setProcessCheckMinimized(!processCheckMinimized)}
+                              style={{
+                                position: 'absolute',
+                                top: '12px',
+                                right: '12px',
+                                width: '28px',
+                                height: '28px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                background: 'rgba(0, 0, 0, 0.1)',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                transition: 'all 0.2s ease',
+                                color: processCheckResult.count === 0 ? '#065f46' : '#991b1b'
+                              }}
+                              onMouseEnter={(e) => {
+                                e.target.style.background = 'rgba(0, 0, 0, 0.2)';
+                                e.target.style.transform = 'scale(1.1)';
+                              }}
+                              onMouseLeave={(e) => {
+                                e.target.style.background = 'rgba(0, 0, 0, 0.1)';
+                                e.target.style.transform = 'scale(1)';
+                              }}
+                              title={processCheckMinimized ? "Expand process check results" : "Minimize process check results"}
+                            >
+                              {processCheckMinimized ? '▼' : '▲'}
+                            </button>
+
+                            <div style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '12px',
+                              paddingRight: '32px'
+                            }}>
+                              <span style={{ fontSize: '24px' }}>
+                                {processCheckResult.count === 0 ? '✅' : '⚠️'}
+                              </span>
+                              <div style={{ flex: 1 }}>
+                                <div style={{
+                                  fontWeight: '700',
+                                  color: processCheckResult.count === 0 ? '#065f46' : '#991b1b',
+                                  fontSize: '15px',
+                                  marginBottom: '4px'
+                                }}>
+                                  {processCheckResult.count === 0
+                                    ? 'All processes stopped - Safe to start'
+                                    : `${processCheckResult.count} process(es) still running`}
+                                </div>
+                                <div style={{
+                                  fontSize: '12px',
+                                  color: processCheckResult.count === 0 ? '#047857' : '#b91c1c',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '8px'
+                                }}>
+                                  <span>Checked at {processCheckResult.timestamp}</span>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Command Output - Only show when not minimized */}
+                          {!processCheckMinimized && (
+                            <div style={{
+                              background: '#ffffff',
+                              borderRadius: '10px',
+                              border: '2px solid #e2e8f0',
+                              overflow: 'hidden'
+                            }}>
+                            <div style={{
+                              padding: '12px 16px',
+                              background: 'linear-gradient(135deg, #f8fafc, #f1f5f9)',
+                              borderBottom: '1px solid #e2e8f0',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between'
+                            }}>
+                              <span style={{
+                                fontWeight: '600',
+                                color: '#475569',
+                                fontSize: '13px',
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.5px'
+                              }}>
+                                📋 Command Output
+                              </span>
+                              <span style={{
+                                fontSize: '11px',
+                                color: '#94a3b8',
+                                fontFamily: 'monospace'
+                              }}>
+                                ps uxww (full width)
+                              </span>
+                            </div>
+                            <div style={{
+                              padding: '16px',
+                              fontSize: '11px',
+                              fontFamily: 'Consolas, Monaco, "Courier New", monospace',
+                              color: '#1e293b',
+                              maxHeight: '500px',
+                              overflowY: 'auto',
+                              overflowX: 'auto',
+                              whiteSpace: 'pre',
+                              lineHeight: '1.5',
+                              background: '#fafafa'
+                            }}>
+                              {processCheckResult.output || 'No output returned'}
+                            </div>
+                          </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Force Kill Button - Only show when processes are still running */}
+                      {processCheckResult && processCheckResult.count > 0 && (
+                        <div style={{
+                          marginTop: '16px',
+                          padding: '16px',
+                          background: 'linear-gradient(135deg, #fef3c7, #fde68a)',
+                          borderRadius: '10px',
+                          border: '2px solid #f59e0b'
+                        }}>
+                          <div style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '16px'
+                          }}>
+                            <div>
+                              <div style={{
+                                fontWeight: '600',
+                                color: '#92400e',
+                                fontSize: '14px',
+                                marginBottom: '4px'
+                              }}>
+                                ⚠️ Processes Still Running
+                              </div>
+                              <div style={{
+                                fontSize: '12px',
+                                color: '#b45309',
+                                lineHeight: '1.5'
+                              }}>
+                                If processes won't stop gracefully, you can force kill them.
+                                <br/>
+                                <strong>Warning:</strong> This uses kill -9 and may cause data corruption.
+                              </div>
+                            </div>
+                            <button
+                              onClick={forceKillProcesses}
+                              disabled={killingProcesses}
+                              style={{
+                                padding: '12px 24px',
+                                background: killingProcesses
+                                  ? 'linear-gradient(135deg, #9ca3af, #6b7280)'
+                                  : 'linear-gradient(135deg, #dc2626, #b91c1c)',
+                                color: 'white',
+                                border: 'none',
+                                borderRadius: '8px',
+                                cursor: killingProcesses ? 'not-allowed' : 'pointer',
+                                fontWeight: '700',
+                                fontSize: '14px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                                transition: 'all 0.3s ease',
+                                boxShadow: '0 4px 6px rgba(220, 38, 38, 0.3)',
+                                whiteSpace: 'nowrap'
+                              }}
+                              onMouseEnter={(e) => {
+                                if (!killingProcesses) {
+                                  e.target.style.transform = 'translateY(-2px)';
+                                  e.target.style.boxShadow = '0 6px 10px rgba(220, 38, 38, 0.4)';
+                                }
+                              }}
+                              onMouseLeave={(e) => {
+                                if (!killingProcesses) {
+                                  e.target.style.transform = 'translateY(0)';
+                                  e.target.style.boxShadow = '0 4px 6px rgba(220, 38, 38, 0.3)';
+                                }
+                              }}
+                            >
+                              {killingProcesses ? (
+                                <>
+                                  <RotateCw size={16} style={{ animation: 'spin 1s linear infinite' }} />
+                                  Killing...
+                                </>
+                              ) : (
+                                <>
+                                  🔪 Force Kill
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Control Buttons */}
+                  {selectedRequest?.request_type === 'database' ? (
+                    /* 4-Step Database Bounce Buttons */
+                    <div style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '12px'
+                    }}>
+                      {/* Step indicators */}
+                      <div style={{
+                        display: 'flex',
+                        gap: '8px',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        marginBottom: '8px'
+                      }}>
+                        {['app_stopped', 'db_stopped', 'db_started', 'started'].map((step, index) => (
+                          <div key={step} style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '4px'
+                          }}>
+                            <div style={{
+                              width: '24px',
+                              height: '24px',
+                              borderRadius: '50%',
+                              background:
+                                (step === 'app_stopped' && !manualBounceStep) ? 'linear-gradient(135deg, #3b82f6, #2563eb)' :
+                                (step === 'db_stopped' && manualBounceStep === 'app_stopped') ? 'linear-gradient(135deg, #3b82f6, #2563eb)' :
+                                (step === 'db_started' && manualBounceStep === 'db_stopped') ? 'linear-gradient(135deg, #3b82f6, #2563eb)' :
+                                (step === 'started' && manualBounceStep === 'db_started') ? 'linear-gradient(135deg, #3b82f6, #2563eb)' :
+                                (step === 'app_stopped' && manualBounceStep) ? 'linear-gradient(135deg, #10b981, #059669)' :
+                                (step === 'db_stopped' && (manualBounceStep === 'db_stopped' || manualBounceStep === 'db_started' || manualBounceStep === 'started')) ? 'linear-gradient(135deg, #10b981, #059669)' :
+                                (step === 'db_started' && (manualBounceStep === 'db_started' || manualBounceStep === 'started')) ? 'linear-gradient(135deg, #10b981, #059669)' :
+                                (step === 'started' && manualBounceStep === 'started') ? 'linear-gradient(135deg, #10b981, #059669)' :
+                                '#e5e7eb',
+                              color:
+                                (manualBounceStep === 'app_stopped' && step === 'app_stopped') ||
+                                (manualBounceStep === 'db_stopped' && (step === 'app_stopped' || step === 'db_stopped')) ||
+                                (manualBounceStep === 'db_started' && (step === 'app_stopped' || step === 'db_stopped' || step === 'db_started')) ||
+                                (manualBounceStep === 'started' && step === 'started')
+                                  ? 'white' : '#9ca3af',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '11px',
+                              fontWeight: '700',
+                              border: '2px solid',
+                              borderColor:
+                                (manualBounceStep === 'app_stopped' && step === 'app_stopped') ||
+                                (manualBounceStep === 'db_stopped' && (step === 'app_stopped' || step === 'db_stopped')) ||
+                                (manualBounceStep === 'db_started' && (step === 'app_stopped' || step === 'db_stopped' || step === 'db_started')) ||
+                                (manualBounceStep === 'started' && step === 'started')
+                                  ? 'transparent' : '#cbd5e1'
+                            }}>
+                              {index + 1}
+                            </div>
+                            {index < 3 && (
+                              <div style={{
+                                width: '30px',
+                                height: '2px',
+                                background:
+                                  (manualBounceStep === 'db_stopped' && index === 0) ||
+                                  (manualBounceStep === 'db_started' && index <= 1) ||
+                                  (manualBounceStep === 'started' && index <= 2)
+                                    ? 'linear-gradient(135deg, #10b981, #059669)' : '#e5e7eb'
+                              }} />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Buttons Row */}
+                      <div style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'auto 1fr 1fr 1fr 1fr',
+                        gap: '12px',
+                        alignItems: 'center'
+                      }}>
+                        {/* Cancel button */}
+                        <button
+                          onClick={() => {
+                            if (!processingAction) {
+                              setShowManualBounceModal(false);
+                              setBounceProgress(null);
+                            }
+                          }}
+                          disabled={processingAction}
+                          style={{
+                            padding: '12px 20px',
+                            background: 'linear-gradient(135deg, #f1f5f9, #e2e8f0)',
+                            color: '#475569',
+                            border: '2px solid #cbd5e1',
+                            borderRadius: '10px',
+                            cursor: processingAction ? 'not-allowed' : 'pointer',
+                            opacity: processingAction ? 0.5 : 1,
+                            fontWeight: '600',
+                            fontSize: '13px',
+                            transition: 'all 0.3s ease',
+                            whiteSpace: 'nowrap'
+                          }}
+                        >
+                          Cancel
+                        </button>
+
+                        {/* Step 1: Stop Application */}
+                        <button
+                          onClick={() => executeManualBounceAction('stop_app')}
+                          disabled={processingAction || manualBounceStep}
+                          style={{
+                            padding: '12px 16px',
+                            background: manualBounceStep
+                              ? 'linear-gradient(135deg, #9ca3af, #6b7280)'
+                              : 'linear-gradient(135deg, #dc2626, #b91c1c)',
+                            color: 'white',
+                            border: 'none',
+                            borderRadius: '10px',
+                            cursor: (processingAction || manualBounceStep) ? 'not-allowed' : 'pointer',
+                            opacity: (processingAction || manualBounceStep) ? 0.5 : 1,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontWeight: '600',
+                            fontSize: '12px',
+                            boxShadow: manualBounceStep ? 'none' : '0 4px 6px rgba(220, 38, 38, 0.3)',
+                            transition: 'all 0.3s ease'
+                          }}
+                        >
+                          <span style={{ fontSize: '16px' }}>🛑</span>
+                          <span>Stop App</span>
+                        </button>
+
+                        {/* Step 2: Stop Database */}
+                        <button
+                          onClick={() => executeManualBounceAction('stop_db')}
+                          disabled={processingAction || manualBounceStep !== 'app_stopped'}
+                          style={{
+                            padding: '12px 16px',
+                            background: manualBounceStep === 'app_stopped'
+                              ? 'linear-gradient(135deg, #dc2626, #b91c1c)'
+                              : 'linear-gradient(135deg, #9ca3af, #6b7280)',
+                            color: 'white',
+                            border: 'none',
+                            borderRadius: '10px',
+                            cursor: (processingAction || manualBounceStep !== 'app_stopped') ? 'not-allowed' : 'pointer',
+                            opacity: (processingAction || manualBounceStep !== 'app_stopped') ? 0.5 : 1,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontWeight: '600',
+                            fontSize: '12px',
+                            boxShadow: manualBounceStep === 'app_stopped' ? '0 4px 6px rgba(220, 38, 38, 0.3)' : 'none',
+                            transition: 'all 0.3s ease'
+                          }}
+                        >
+                          <span style={{ fontSize: '16px' }}>💾</span>
+                          <span>Stop DB</span>
+                        </button>
+
+                        {/* Step 3: Start Database */}
+                        <button
+                          onClick={() => executeManualBounceAction('start_db')}
+                          disabled={processingAction || manualBounceStep !== 'db_stopped'}
+                          style={{
+                            padding: '12px 16px',
+                            background: manualBounceStep === 'db_stopped'
+                              ? 'linear-gradient(135deg, #16a34a, #15803d)'
+                              : 'linear-gradient(135deg, #9ca3af, #6b7280)',
+                            color: 'white',
+                            border: 'none',
+                            borderRadius: '10px',
+                            cursor: (processingAction || manualBounceStep !== 'db_stopped') ? 'not-allowed' : 'pointer',
+                            opacity: (processingAction || manualBounceStep !== 'db_stopped') ? 0.5 : 1,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontWeight: '600',
+                            fontSize: '12px',
+                            boxShadow: manualBounceStep === 'db_stopped' ? '0 4px 6px rgba(22, 163, 74, 0.3)' : 'none',
+                            transition: 'all 0.3s ease'
+                          }}
+                        >
+                          <span style={{ fontSize: '16px' }}>🔄</span>
+                          <span>Start DB</span>
+                        </button>
+
+                        {/* Step 4: Start Application */}
+                        <button
+                          onClick={() => executeManualBounceAction('start_app')}
+                          disabled={processingAction || manualBounceStep !== 'db_started'}
+                          style={{
+                            padding: '12px 16px',
+                            background: manualBounceStep === 'db_started'
+                              ? 'linear-gradient(135deg, #16a34a, #15803d)'
+                              : 'linear-gradient(135deg, #9ca3af, #6b7280)',
+                            color: 'white',
+                            border: 'none',
+                            borderRadius: '10px',
+                            cursor: (processingAction || manualBounceStep !== 'db_started') ? 'not-allowed' : 'pointer',
+                            opacity: (processingAction || manualBounceStep !== 'db_started') ? 0.5 : 1,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontWeight: '600',
+                            fontSize: '12px',
+                            boxShadow: manualBounceStep === 'db_started' ? '0 4px 6px rgba(22, 163, 74, 0.3)' : 'none',
+                            transition: 'all 0.3s ease'
+                          }}
+                        >
+                          <span style={{ fontSize: '16px' }}>▶️</span>
+                          <span>Start App</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    /* Original 2-Step Bounce Buttons for other services */
+                    <div style={{
+                      display: 'flex',
+                      gap: '12px',
+                      justifyContent: 'flex-end'
+                    }}>
+                      <button
+                        onClick={() => {
+                          if (!processingAction) {
+                            setShowManualBounceModal(false);
+                            setBounceProgress(null);
+                          }
+                        }}
+                        disabled={processingAction}
+                        style={{
+                          padding: '12px 24px',
+                          background: 'linear-gradient(135deg, #f1f5f9, #e2e8f0)',
+                          color: '#475569',
+                          border: '2px solid #cbd5e1',
+                          borderRadius: '10px',
+                          cursor: processingAction ? 'not-allowed' : 'pointer',
+                          opacity: processingAction ? 0.5 : 1,
+                          fontWeight: '600',
+                          fontSize: '14px',
+                          transition: 'all 0.3s ease'
+                        }}
+                      >
+                        Cancel
+                      </button>
+
+                      <button
+                        onClick={() => executeManualBounceAction('stop')}
+                        disabled={processingAction || manualBounceStep === 'stopped' || manualBounceStep === 'started'}
+                        style={{
+                          padding: '12px 24px',
+                          background: (manualBounceStep === 'stopped' || manualBounceStep === 'started')
+                            ? 'linear-gradient(135deg, #9ca3af, #6b7280)'
+                            : 'linear-gradient(135deg, #dc2626, #b91c1c)',
+                          color: 'white',
+                          border: 'none',
+                          borderRadius: '10px',
+                          cursor: (processingAction || manualBounceStep === 'stopped' || manualBounceStep === 'started') ? 'not-allowed' : 'pointer',
+                          opacity: (processingAction || manualBounceStep === 'stopped' || manualBounceStep === 'started') ? 0.5 : 1,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          fontWeight: '600',
+                          fontSize: '14px',
+                          boxShadow: '0 4px 6px rgba(220, 38, 38, 0.3)',
+                          transition: 'all 0.3s ease'
+                        }}
+                      >
+                        {processingAction && !manualBounceStep && (
+                          <RotateCw size={16} style={{ animation: 'spin 1s linear infinite' }} />
+                        )}
+                        🛑 Stop Service
+                      </button>
+
+                      <button
+                        onClick={() => executeManualBounceAction('start')}
+                        disabled={processingAction || manualBounceStep !== 'stopped'}
+                        style={{
+                          padding: '12px 24px',
+                          background: manualBounceStep === 'stopped'
+                            ? 'linear-gradient(135deg, #16a34a, #15803d)'
+                            : 'linear-gradient(135deg, #9ca3af, #6b7280)',
+                          color: 'white',
+                          border: 'none',
+                          borderRadius: '10px',
+                          cursor: (processingAction || manualBounceStep !== 'stopped') ? 'not-allowed' : 'pointer',
+                          opacity: (processingAction || manualBounceStep !== 'stopped') ? 0.5 : 1,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          fontWeight: '600',
+                          fontSize: '14px',
+                          boxShadow: manualBounceStep === 'stopped'
+                            ? '0 4px 6px rgba(22, 163, 74, 0.3)'
+                            : 'none',
+                          transition: 'all 0.3s ease'
+                        }}
+                      >
+                        {processingAction && manualBounceStep === 'stopped' && (
+                          <RotateCw size={16} style={{ animation: 'spin 1s linear infinite' }} />
+                        )}
+                        ▶️ Start Service
+                      </button>
+                    </div>
+                  )}
                 </div>
               </UpdatesModalBody>
             </UpdatesModalContent>
@@ -9321,6 +11440,7 @@ Do you want to continue?`
             setSelectedFndloadType('');
             setLdtInputs({});
             setLdtProgress('');
+            setLdtError(null);
           }}>
             <div style={{
               background: 'white',
@@ -9329,7 +11449,7 @@ Do you want to continue?`
               maxWidth: '600px',
               maxHeight: '80vh',
               boxShadow: '0 25px 50px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(255, 255, 255, 0.05)',
-              overflow: 'auto',
+              overflow: 'hidden',
               display: 'flex',
               flexDirection: 'column',
               position: 'relative',
@@ -9389,6 +11509,7 @@ Do you want to continue?`
                     setSelectedFndloadType('');
                     setLdtInputs({});
                     setLdtProgress('');
+                    setLdtError(null);
                   }}
                   style={{
                     background: 'none',
@@ -9415,11 +11536,34 @@ Do you want to continue?`
                 </button>
               </div>
 
+              {/* Error Display - Fixed below header */}
+              {ldtError && (
+                <div style={{
+                  padding: '12px 16px',
+                  margin: '16px 24px 0 24px',
+                  background: 'linear-gradient(135deg, #fef2f2, #fee2e2)',
+                  border: '1px solid #fecaca',
+                  borderRadius: '8px',
+                  color: '#dc2626',
+                  fontSize: '14px',
+                  fontWeight: '500',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  flexShrink: 0
+                }}>
+                  <span style={{ fontSize: '16px' }}>⚠️</span>
+                  {ldtError}
+                </div>
+              )}
+
               <div style={{
                 padding: '32px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '20px'
+                gap: '20px',
+                overflow: 'auto',
+                flex: 1
               }}>
                 {/* FNDLOAD Type Selection */}
                 <div>
@@ -9546,6 +11690,7 @@ Do you want to continue?`
                       setSelectedFndloadType('');
                       setLdtInputs({});
                       setLdtProgress('');
+                      setLdtError(null);
                     }}
                     style={{
                       flex: 1,

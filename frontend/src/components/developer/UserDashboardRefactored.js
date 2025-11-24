@@ -1,9 +1,145 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Database, Home, Activity, Archive } from 'lucide-react';
+import styled from 'styled-components';
+import { Database, Home, Activity, Archive, LogOut, ChevronDown } from 'lucide-react';
 import TabNavigation from '../common/TabNavigation';
 import Modal from '../common/Modal';
 import { HomeTab, LogTab, FileTab } from './DeveloperTabs';
 import { DashboardContent } from '../../styles/SharedComponents';
+import ConcurrentSessionIndicator from '../ConcurrentSessionIndicator';
+import gbLogo from '../../assets/GBlogo.png';
+
+const DashboardContainer = styled.div`
+  min-height: 100vh;
+  background: #f8fafc;
+`;
+
+const Header = styled.div`
+  background: white;
+  padding: 8px 32px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+`;
+
+const Logo = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  .logo-image {
+    height: 60px;
+    width: auto;
+    object-fit: contain;
+  }
+`;
+
+const HeaderRight = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 16px;
+`;
+
+const UserMenuContainer = styled.div`
+  position: relative;
+`;
+
+const UserMenuButton = styled.button`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 8px 16px;
+  cursor: pointer;
+  transition: all 0.2s;
+
+  &:hover {
+    border-color: #3b82f6;
+    box-shadow: 0 2px 8px rgba(59, 130, 246, 0.1);
+  }
+
+  .avatar {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #3b82f6, #2563eb);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    font-weight: 600;
+    font-size: 14px;
+  }
+
+  .user-info {
+    text-align: left;
+
+    .name {
+      font-weight: 600;
+      color: #1f2937;
+      font-size: 14px;
+      margin: 0;
+    }
+
+    .role {
+      font-size: 12px;
+      color: #6b7280;
+      margin: 2px 0 0 0;
+    }
+  }
+
+  .chevron {
+    color: #9ca3af;
+    transition: transform 0.2s;
+  }
+`;
+
+const UserDropdown = styled.div`
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  border: 1px solid #e5e7eb;
+  min-width: 180px;
+  z-index: 1001;
+  overflow: hidden;
+
+  .dropdown-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px;
+    font-size: 14px;
+    color: #374151;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    border: none;
+    background: none;
+    width: 100%;
+    text-align: left;
+
+    &:hover {
+      background: #f3f4f6;
+    }
+
+    &.logout {
+      color: #ef4444;
+
+      &:hover {
+        background: #fef2f2;
+      }
+    }
+
+    .icon {
+      width: 18px;
+      height: 18px;
+    }
+  }
+`;
 
 const UserDashboard = ({ user }) => {
   const [activeTab, setActiveTab] = useState('home');
@@ -17,6 +153,7 @@ const UserDashboard = ({ user }) => {
   const [dbaUpdates, setDbaUpdates] = useState([]);
   const [loadingUpdates, setLoadingUpdates] = useState(false);
   const [showUpdatesModal, setShowUpdatesModal] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   
   const apiRef = useRef(null);
   const intervalRef = useRef(null);
@@ -169,12 +306,29 @@ const UserDashboard = ({ user }) => {
         setShowUpdatesModal(false);
       }
     };
-    
+
     if (showDatabaseModal || showUpdatesModal) {
       document.addEventListener('keydown', handleEscape);
       return () => document.removeEventListener('keydown', handleEscape);
     }
   }, [showDatabaseModal, showUpdatesModal]);
+
+  // Close user menu when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (userMenuOpen && !event.target.closest('.user-menu-container')) {
+        setUserMenuOpen(false);
+      }
+    };
+
+    if (userMenuOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [userMenuOpen]);
 
   // Render tab content
   const renderTabContent = () => {
@@ -196,8 +350,53 @@ const UserDashboard = ({ user }) => {
     }
   };
 
+  const handleLogout = () => {
+    // Clear all authentication and connection data
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    localStorage.removeItem('accessToken');
+    localStorage.removeItem('refreshToken');
+    localStorage.removeItem('connectedDatabase');
+    localStorage.removeItem('connectionTimestamps');
+    window.location.href = '/login';
+  };
+
   return (
-    <DashboardContent>
+    <DashboardContainer>
+      <Header>
+        <Logo>
+          <img
+            src={gbLogo}
+            alt="GapBlue Software Labs"
+            className="logo-image"
+          />
+        </Logo>
+        <HeaderRight>
+          <ConcurrentSessionIndicator />
+          <UserMenuContainer className="user-menu-container">
+            <UserMenuButton onClick={() => setUserMenuOpen(!userMenuOpen)}>
+              <div className="avatar">
+                {user?.first_name?.[0]}{user?.last_name?.[0]}
+              </div>
+              <div className="user-info">
+                <div className="name">{user?.first_name} {user?.last_name}</div>
+                <div className="role">{user?.role === 'user' ? 'Developer' : user?.department || 'Developer'}</div>
+              </div>
+              <ChevronDown size={16} className="chevron" />
+            </UserMenuButton>
+            {userMenuOpen && (
+              <UserDropdown>
+                <button className="dropdown-item logout" onClick={handleLogout}>
+                  <LogOut className="icon" />
+                  Logout
+                </button>
+              </UserDropdown>
+            )}
+          </UserMenuContainer>
+        </HeaderRight>
+      </Header>
+
+      <DashboardContent>
       <TabNavigation
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -258,7 +457,8 @@ const UserDashboard = ({ user }) => {
         {/* Original updates modal content preserved here */}
         <div>DBA updates interface preserved from original implementation</div>
       </Modal>
-    </DashboardContent>
+      </DashboardContent>
+    </DashboardContainer>
   );
 };
 

@@ -1,18 +1,171 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import styled from 'styled-components';
-import { Database, Users, AlertTriangle, Plus, Home, BarChart3, List, Trash2, X, Edit } from 'lucide-react';
+import { Database, Users, AlertTriangle, Plus, Home, BarChart3, List, Trash2, X, Edit, LogOut, ChevronDown } from 'lucide-react';
 import api from '../services/api';
+import gbLogo from '../assets/GBlogo.png';
+import ConcurrentSessionIndicator from './ConcurrentSessionIndicator';
 
-const DashboardContent = styled.div`
-  padding: 24px;
-  max-width: 1200px;
-  margin: 0 auto;
+const DashboardContainer = styled.div`
+  min-height: 100vh;
+  background: #f8fafc;
+`;
+
+const Header = styled.div`
+  background: #ffffff;
+  background-color: #ffffff;
+  padding: 8px 32px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  border-bottom: 1px solid #e5e7eb;
+`;
+
+const Logo = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  .logo-image {
+    height: 60px;
+    width: auto;
+    object-fit: contain;
+  }
+
+  .brand {
+    .name {
+      font-size: 16px;
+      font-weight: 700;
+      color: #1f2937;
+      margin: 0;
+      letter-spacing: -0.5px;
+    }
+
+    .tagline {
+      font-size: 11px;
+      color: #6b7280;
+      margin: 4px 0 0 0;
+      font-weight: 500;
+    }
+  }
+`;
+
+const HeaderRight = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 16px;
+`;
+
+const UserMenuContainer = styled.div`
+  position: relative;
+`;
+
+const UserMenuButton = styled.button`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 8px 16px;
+  cursor: pointer;
+  transition: all 0.2s;
+
+  &:hover {
+    border-color: #dc2626;
+    box-shadow: 0 2px 8px rgba(220, 38, 38, 0.1);
+  }
+
+  .avatar {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #dc2626, #b91c1c);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    font-weight: 600;
+    font-size: 14px;
+  }
+
+  .user-info {
+    text-align: left;
+
+    .name {
+      font-weight: 600;
+      color: #1f2937;
+      font-size: 14px;
+      margin: 0;
+    }
+
+    .role {
+      font-size: 12px;
+      color: #6b7280;
+      margin: 2px 0 0 0;
+    }
+  }
+
+  .chevron {
+    color: #9ca3af;
+    transition: transform 0.2s;
+  }
+`;
+
+const UserDropdown = styled.div`
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  border: 1px solid #e5e7eb;
+  min-width: 180px;
+  z-index: 1001;
+  overflow: hidden;
+
+  .dropdown-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px;
+    font-size: 14px;
+    color: #374151;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    border: none;
+    background: none;
+    width: 100%;
+    text-align: left;
+
+    &:hover {
+      background: #f3f4f6;
+    }
+
+    &.logout {
+      color: #ef4444;
+
+      &:hover {
+        background: #fef2f2;
+      }
+    }
+
+    .icon {
+      width: 18px;
+      height: 18px;
+    }
+  }
+`;
+
+const NavigationBar = styled.div`
+  background: #ffffff;
+  border-bottom: 1px solid #e5e7eb;
+  padding: 0 32px;
 `;
 
 const TabsContainer = styled.div`
   display: flex;
-  margin-bottom: 32px;
-  border-bottom: 2px solid #e5e7eb;
+  gap: 4px;
 `;
 
 const Tab = styled.button`
@@ -28,10 +181,16 @@ const Tab = styled.button`
   color: ${props => props.active ? '#dc2626' : '#6b7280'};
   border-bottom: 2px solid ${props => props.active ? '#dc2626' : 'transparent'};
   transition: all 0.2s;
-  
+
   &:hover {
     color: #dc2626;
   }
+`;
+
+const DashboardContent = styled.div`
+  padding: 24px;
+  max-width: 1200px;
+  margin: 0 auto;
 `;
 
 const StatsGrid = styled.div`
@@ -166,11 +325,11 @@ const Label = styled.label`
 
 const Input = styled.input`
   padding: 8px 10px;
-  border: 1px solid #d1d5db;
+  border: 1px solid ${props => props.error ? '#dc2626' : '#d1d5db'};
   border-radius: 6px;
   font-size: 13px;
   transition: border-color 0.2s;
-  
+
   &:focus {
     outline: none;
     border-color: #dc2626;
@@ -180,16 +339,43 @@ const Input = styled.input`
 
 const Select = styled.select`
   padding: 8px 10px;
-  border: 1px solid #d1d5db;
+  border: 1px solid ${props => props.error ? '#dc2626' : '#d1d5db'};
   border-radius: 6px;
   font-size: 13px;
   background: white;
   transition: border-color 0.2s;
-  
+
   &:focus {
     outline: none;
     border-color: #dc2626;
     box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.1);
+  }
+`;
+
+const ErrorMessage = styled.div`
+  color: #dc2626;
+  font-size: 12px;
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+`;
+
+const GeneralError = styled.div`
+  background: #fee2e2;
+  color: #dc2626;
+  padding: 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  margin-bottom: 16px;
+  border: 1px solid #fca5a5;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+
+  svg {
+    flex-shrink: 0;
+    margin-top: 1px;
   }
 `;
 
@@ -461,9 +647,12 @@ const UserTableRow = styled(TableRow)`
 `;
 
 const SuperAdminDashboard = ({ user }) => {
+  const userFormRef = useRef(null);
+  const errorMessageRef = useRef(null);
   const [activeTab, setActiveTab] = useState('home');
   const [isSubmittingUser, setIsSubmittingUser] = useState(false);
   const [isSubmittingDatabase, setIsSubmittingDatabase] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [stats, setStats] = useState({
     totalDatabases: 0,
     dbaUsers: 0,
@@ -478,13 +667,15 @@ const SuperAdminDashboard = ({ user }) => {
     username: '',
     password: '',
     role: '',
-    department: '',
+    department: 'DEFAULT', // Auto-set default client
     phone: '',
     database_access: []
   });
-  
+
+  const [userFormErrors, setUserFormErrors] = useState({});
+
   const [databaseForm, setDatabaseForm] = useState({
-    client_name: '',
+    client_name: 'DEFAULT', // Auto-set default client
     db_name: '',
     system_username: '',
     system_password: '',
@@ -495,6 +686,7 @@ const SuperAdminDashboard = ({ user }) => {
     path_of_ebsapps_env: '',
     apps_username: '',
     apps_password: '',
+    weblogic_password: '',
     ssh_port: '',
     os_user_name: '',
     os_user_password: '',
@@ -566,8 +758,9 @@ const SuperAdminDashboard = ({ user }) => {
   }, [showDeleteModal, showEditModal, showUserEditModal, showUserDeleteModal]);
 
   useEffect(() => {
+    // Since we're using DEFAULT client for all, show all databases
     if (userForm.department) {
-      const clientDatabases = databases.filter(db => 
+      const clientDatabases = databases.filter(db =>
         db.client_name.toUpperCase() === userForm.department.toUpperCase()
       );
       setAvailableDatabases(clientDatabases);
@@ -575,6 +768,23 @@ const SuperAdminDashboard = ({ user }) => {
       setAvailableDatabases([]);
     }
   }, [userForm.department, databases]);
+
+  // Close user menu when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (userMenuOpen && !event.target.closest('.user-menu-container')) {
+        setUserMenuOpen(false);
+      }
+    };
+
+    if (userMenuOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [userMenuOpen]);
 
   const fetchStats = async () => {
     try {
@@ -774,6 +984,7 @@ const SuperAdminDashboard = ({ user }) => {
       path_of_ebsapps_env: database.path_of_ebsapps_env || '',
       apps_username: database.apps_username || '',
       apps_password: '',
+      weblogic_password: '',
       ssh_port: database.ssh_port || '',
       os_user_name: database.os_user_name || '',
       os_user_password: '',
@@ -940,11 +1151,12 @@ const SuperAdminDashboard = ({ user }) => {
   const handleUserSubmit = async (e) => {
     e.preventDefault();
     setIsSubmittingUser(true);
-    
+    setUserFormErrors({}); // Clear previous errors
+
     try {
       // Use the API service to create user
       const api = (await import('../services/api.js')).default;
-      
+
       // Prepare user data
       const userData = {
         first_name: userForm.first_name,
@@ -958,16 +1170,16 @@ const SuperAdminDashboard = ({ user }) => {
         phone: userForm.phone,
         database_access: userForm.database_access
       };
-      
+
       console.log('Creating user:', userData);
       const response = await api.post('/api/auth/register/', userData);
-      
+
       const data = response.data;
-      
+
       // Success - user created
       alert(`User "${userForm.first_name} ${userForm.last_name}" created successfully! They can now login with their credentials.`);
-      
-      // Clear the form
+
+      // Clear the form and errors
       setUserForm({
         first_name: '',
         last_name: '',
@@ -975,11 +1187,12 @@ const SuperAdminDashboard = ({ user }) => {
         username: '',
         password: '',
         role: '',
-        department: '',
+        department: 'DEFAULT', // Reset to default client
         phone: '',
         database_access: []
       });
-      
+      setUserFormErrors({});
+
       // Refresh stats and users list if we're in a user view
       await fetchStats();
       if (currentView === 'dba-users' && userForm.role === 'dba') {
@@ -987,11 +1200,87 @@ const SuperAdminDashboard = ({ user }) => {
       } else if (currentView === 'dev-users' && userForm.role === 'user') {
         await fetchAllUsers('user');
       }
-      
+
     } catch (error) {
       console.error('Error creating user:', error);
-      const errorMessage = error.response?.data?.error || error.response?.data?.details || 'Failed to create user. Please try again.';
-      alert(`User creation failed: ${errorMessage}`);
+      console.error('Error response data:', error.response?.data);
+
+      // Parse error response
+      const errorData = error.response?.data;
+
+      if (errorData) {
+        // Check for field-specific errors
+        const fieldErrors = {};
+        let hasFieldErrors = false;
+
+        // Common field names that might have errors
+        const fieldNames = ['first_name', 'last_name', 'email', 'username', 'password', 'password_confirm', 'role', 'department', 'phone'];
+
+        fieldNames.forEach(field => {
+          if (errorData[field]) {
+            // Error can be a string or array of strings
+            fieldErrors[field] = Array.isArray(errorData[field]) ? errorData[field][0] : errorData[field];
+            hasFieldErrors = true;
+          }
+        });
+
+        // Check for non_field_errors (common Django REST framework pattern)
+        if (errorData.non_field_errors) {
+          const nonFieldError = Array.isArray(errorData.non_field_errors)
+            ? errorData.non_field_errors[0]
+            : errorData.non_field_errors;
+          fieldErrors.general = nonFieldError;
+          hasFieldErrors = true;
+        }
+
+        // Check for detail field (another common pattern)
+        if (errorData.detail) {
+          const detailError = Array.isArray(errorData.detail)
+            ? errorData.detail[0]
+            : errorData.detail;
+          if (!hasFieldErrors) {
+            fieldErrors.general = detailError;
+            hasFieldErrors = true;
+          }
+        }
+
+        if (hasFieldErrors) {
+          setUserFormErrors(fieldErrors);
+          // Scroll to error message
+          setTimeout(() => {
+            errorMessageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }, 150);
+        } else {
+          // Try to extract any error message from various possible locations
+          let generalError = 'Failed to create user. Please try again.';
+
+          if (errorData.error) {
+            generalError = typeof errorData.error === 'string' ? errorData.error : JSON.stringify(errorData.error);
+          } else if (errorData.details) {
+            generalError = typeof errorData.details === 'string' ? errorData.details : JSON.stringify(errorData.details);
+          } else if (errorData.message) {
+            generalError = errorData.message;
+          } else if (typeof errorData === 'string') {
+            generalError = errorData;
+          } else {
+            // If we still don't have a clear error, show the whole error object as a string
+            generalError = `Error: ${JSON.stringify(errorData)}`;
+          }
+
+          setUserFormErrors({ general: generalError });
+          // Scroll to error message
+          setTimeout(() => {
+            errorMessageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }, 150);
+        }
+      } else {
+        // Network or other error
+        setUserFormErrors({ general: 'Failed to create user. Please check your connection and try again.' });
+        // Scroll to error message
+        setTimeout(() => {
+          errorMessageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 150);
+      }
     } finally {
       setIsSubmittingUser(false);
     }
@@ -1073,7 +1362,7 @@ const SuperAdminDashboard = ({ user }) => {
       // Axios success - no need to check response.ok
       alert(`Database registered successfully! ${data.connection_test}`);
       setDatabaseForm({
-        client_name: '',
+        client_name: 'DEFAULT', // Reset to default client
         db_name: '',
         system_username: '',
         system_password: '',
@@ -1084,6 +1373,7 @@ const SuperAdminDashboard = ({ user }) => {
         path_of_ebsapps_env: '',
         apps_username: '',
         apps_password: '',
+        weblogic_password: '',
         ssh_port: '',
         os_user_name: '',
         os_user_password: '',
@@ -1193,60 +1483,94 @@ const SuperAdminDashboard = ({ user }) => {
       </StatsGrid>
       
       <FormsSection>
-        <FormCard>
+        <FormCard ref={userFormRef}>
           <h3>
             <Plus size={20} />
             Add New User
           </h3>
           <Form onSubmit={handleUserSubmit}>
+            <div ref={errorMessageRef}>
+              {userFormErrors.general && (
+                <GeneralError>
+                  <AlertTriangle size={16} />
+                  <span>{userFormErrors.general}</span>
+                </GeneralError>
+              )}
+            </div>
+
             <InputGroup>
               <Label>First Name</Label>
               <Input
                 type="text"
                 value={userForm.first_name}
-                onChange={(e) => setUserForm(prev => ({ ...prev, first_name: e.target.value }))}
+                onChange={(e) => {
+                  setUserForm(prev => ({ ...prev, first_name: e.target.value }));
+                  if (userFormErrors.first_name) {
+                    setUserFormErrors(prev => ({ ...prev, first_name: '' }));
+                  }
+                }}
+                error={userFormErrors.first_name}
                 required
               />
+              {userFormErrors.first_name && (
+                <ErrorMessage>⚠️ {userFormErrors.first_name}</ErrorMessage>
+              )}
             </InputGroup>
-            
+
             <InputGroup>
               <Label>Last Name</Label>
               <Input
                 type="text"
                 value={userForm.last_name}
                 onChange={(e) => setUserForm(prev => ({ ...prev, last_name: e.target.value }))}
+                error={userFormErrors.last_name}
                 required
               />
+              {userFormErrors.last_name && (
+                <ErrorMessage>⚠️ {userFormErrors.last_name}</ErrorMessage>
+              )}
             </InputGroup>
-            
+
             <InputGroup>
               <Label>Email</Label>
               <Input
                 type="email"
                 value={userForm.email}
                 onChange={(e) => setUserForm(prev => ({ ...prev, email: e.target.value }))}
+                error={userFormErrors.email}
                 required
               />
+              {userFormErrors.email && (
+                <ErrorMessage>⚠️ {userFormErrors.email}</ErrorMessage>
+              )}
             </InputGroup>
-            
+
             <InputGroup>
               <Label>Username</Label>
               <Input
                 type="text"
                 value={userForm.username}
                 onChange={(e) => setUserForm(prev => ({ ...prev, username: e.target.value }))}
+                error={userFormErrors.username}
                 required
               />
+              {userFormErrors.username && (
+                <ErrorMessage>⚠️ {userFormErrors.username}</ErrorMessage>
+              )}
             </InputGroup>
-            
+
             <InputGroup>
               <Label>Password</Label>
               <Input
                 type="password"
                 value={userForm.password}
                 onChange={(e) => setUserForm(prev => ({ ...prev, password: e.target.value }))}
+                error={userFormErrors.password}
                 required
               />
+              {userFormErrors.password && (
+                <ErrorMessage>⚠️ {userFormErrors.password}</ErrorMessage>
+              )}
             </InputGroup>
             
             <InputGroup>
@@ -1254,39 +1578,32 @@ const SuperAdminDashboard = ({ user }) => {
               <Select
                 value={userForm.role}
                 onChange={(e) => setUserForm(prev => ({ ...prev, role: e.target.value }))}
+                error={userFormErrors.role}
                 required
               >
                 <option value="">Select Role</option>
+                <option value="superadmin">Super Administrator</option>
                 <option value="dba">Database Administrator</option>
                 <option value="user">Developer</option>
               </Select>
+              {userFormErrors.role && (
+                <ErrorMessage>⚠️ {userFormErrors.role}</ErrorMessage>
+              )}
             </InputGroup>
-            
-            <InputGroup>
-              <Label>Client</Label>
-              <Select
-                value={userForm.department}
-                onChange={(e) => setUserForm(prev => ({ ...prev, department: e.target.value }))}
-                required
-              >
-                <option value="">
-                  {clients.length === 0 ? 'No clients available (register a database first)' : 'Select Client'}
-                </option>
-                {clients.map(client => (
-                  <option key={client} value={client}>
-                    {client}
-                  </option>
-                ))}
-              </Select>
-            </InputGroup>
-            
+
+            {/* Client field is auto-set to DEFAULT - hidden from user */}
+
             <InputGroup>
               <Label>Phone</Label>
               <Input
                 type="tel"
                 value={userForm.phone}
                 onChange={(e) => setUserForm(prev => ({ ...prev, phone: e.target.value }))}
+                error={userFormErrors.phone}
               />
+              {userFormErrors.phone && (
+                <ErrorMessage>⚠️ {userFormErrors.phone}</ErrorMessage>
+              )}
             </InputGroup>
             
             {availableDatabases.length > 0 && (
@@ -1321,17 +1638,8 @@ const SuperAdminDashboard = ({ user }) => {
           </h3>
           <Form onSubmit={handleDatabaseSubmit}>
             {/* Mandatory Fields */}
-            <InputGroup>
-              <Label>Client Name *</Label>
-              <Input
-                type="text"
-                value={databaseForm.client_name}
-                onChange={(e) => setDatabaseForm(prev => ({ ...prev, client_name: e.target.value.toUpperCase() }))}
-                placeholder="Enter client name"
-                required
-              />
-            </InputGroup>
-            
+            {/* Client Name is auto-set to DEFAULT - hidden from user */}
+
             <InputGroup>
               <Label>Database Name *</Label>
               <Input
@@ -1425,7 +1733,17 @@ const SuperAdminDashboard = ({ user }) => {
                 onChange={(e) => setDatabaseForm(prev => ({ ...prev, apps_password: e.target.value }))}
               />
             </InputGroup>
-            
+
+            <InputGroup>
+              <Label>WebLogic Password</Label>
+              <Input
+                type="password"
+                value={databaseForm.weblogic_password}
+                onChange={(e) => setDatabaseForm(prev => ({ ...prev, weblogic_password: e.target.value }))}
+                placeholder="Required for EBS Application bounce"
+              />
+            </InputGroup>
+
             <InputGroup>
               <Label>SSH Port</Label>
               <Input
@@ -1436,23 +1754,28 @@ const SuperAdminDashboard = ({ user }) => {
             </InputGroup>
             
             <InputGroup>
-              <Label>OS User Name</Label>
+              <Label>OS User Name (Optional)</Label>
               <Input
                 type="text"
                 value={databaseForm.os_user_name}
                 onChange={(e) => setDatabaseForm(prev => ({ ...prev, os_user_name: e.target.value }))}
+                placeholder="Leave blank for direct DB/App user SSH login"
               />
+              <small style={{ color: '#666', fontSize: '12px', marginTop: '4px', display: 'block' }}>
+                For instances with OS user authentication, provide OS user credentials. For direct access, leave blank and ensure DB User or Application User credentials are provided.
+              </small>
             </InputGroup>
-            
+
             <InputGroup>
-              <Label>OS User Password</Label>
+              <Label>OS User Password (Optional)</Label>
               <Input
                 type="password"
                 value={databaseForm.os_user_password}
                 onChange={(e) => setDatabaseForm(prev => ({ ...prev, os_user_password: e.target.value }))}
+                placeholder="Leave blank for direct login"
               />
             </InputGroup>
-            
+
             <InputGroup>
               <Label>Service Name</Label>
               <Input
@@ -1646,14 +1969,14 @@ const SuperAdminDashboard = ({ user }) => {
                 <div>{user.email}</div>
                 <div>{user.username}</div>
                 <div>
-                  <span style={{ 
-                    background: userType === 'dba' ? '#059669' : '#3b82f6', 
-                    color: 'white', 
-                    padding: '2px 8px', 
-                    borderRadius: '12px', 
-                    fontSize: '12px' 
+                  <span style={{
+                    background: user.role === 'superadmin' ? '#7c3aed' : userType === 'dba' ? '#059669' : '#3b82f6',
+                    color: 'white',
+                    padding: '2px 8px',
+                    borderRadius: '12px',
+                    fontSize: '12px'
                   }}>
-                    {user.role === 'dba' ? 'DBA' : 'Developer'}
+                    {user.role === 'superadmin' ? 'Super Admin' : user.role === 'dba' ? 'DBA' : 'Developer'}
                   </span>
                 </div>
                 <div>{user.department || 'N/A'}</div>
@@ -1690,31 +2013,88 @@ const SuperAdminDashboard = ({ user }) => {
     </div>
   );
 
+  const handleLogout = async () => {
+    try {
+      // Call logout API to deactivate session on server
+      await api.post('/api/auth/logout/', {
+        refresh_token: localStorage.getItem('refreshToken')
+      });
+    } catch (err) {
+      console.error('Logout API error:', err);
+      // Continue with logout even if API call fails
+    } finally {
+      // Clear all authentication and connection data
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      localStorage.removeItem('accessToken');
+      localStorage.removeItem('refreshToken');
+      localStorage.removeItem('connectedDatabase');
+      localStorage.removeItem('connectionTimestamps');
+      window.location.href = '/login';
+    }
+  };
+
   return (
-    <DashboardContent>
-      <TabsContainer>
-        <Tab 
-          active={activeTab === 'home'} 
-          onClick={() => {
-            setActiveTab('home');
-            setCurrentView('dashboard');
-          }}
-        >
-          <Home size={20} />
-          Home
-        </Tab>
-        <Tab 
-          active={activeTab === 'analytics'} 
-          onClick={() => {
-            setActiveTab('analytics');
-            setCurrentView('dashboard');
-          }}
-        >
-          <BarChart3 size={20} />
-          Analytics
-        </Tab>
-      </TabsContainer>
-      
+    <DashboardContainer>
+      <Header>
+        <Logo>
+          <img
+            src={gbLogo}
+            alt="GapBlue Software Labs"
+            className="logo-image"
+          />
+        </Logo>
+        <HeaderRight>
+          <ConcurrentSessionIndicator />
+          <UserMenuContainer className="user-menu-container">
+            <UserMenuButton onClick={() => setUserMenuOpen(!userMenuOpen)}>
+              <div className="avatar">
+                {user?.first_name?.[0]}{user?.last_name?.[0]}
+              </div>
+              <div className="user-info">
+                <div className="name">{user?.first_name} {user?.last_name}</div>
+                <div className="role">Super Admin</div>
+              </div>
+              <ChevronDown size={16} className="chevron" />
+            </UserMenuButton>
+            {userMenuOpen && (
+              <UserDropdown>
+                <button className="dropdown-item logout" onClick={handleLogout}>
+                  <LogOut className="icon" />
+                  Logout
+                </button>
+              </UserDropdown>
+            )}
+          </UserMenuContainer>
+        </HeaderRight>
+      </Header>
+
+      <NavigationBar>
+        <TabsContainer>
+          <Tab
+            active={activeTab === 'home'}
+            onClick={() => {
+              setActiveTab('home');
+              setCurrentView('dashboard');
+            }}
+          >
+            <Home size={20} />
+            Home
+          </Tab>
+          <Tab
+            active={activeTab === 'analytics'}
+            onClick={() => {
+              setActiveTab('analytics');
+              setCurrentView('dashboard');
+            }}
+          >
+            <BarChart3 size={20} />
+            Analytics
+          </Tab>
+        </TabsContainer>
+      </NavigationBar>
+
+      <DashboardContent>
       {activeTab === 'home' && currentView === 'dashboard' && renderHomeTab()}
       {currentView === 'databases' && renderDatabaseView()}
       {currentView === 'dba-users' && renderUsersView('dba')}
@@ -1927,18 +2307,32 @@ const SuperAdminDashboard = ({ user }) => {
                   placeholder="Enter new password or leave blank"
                 />
               </InputGroup>
+
+              <InputGroup>
+                <Label>WebLogic Password (leave blank to keep current)</Label>
+                <Input
+                  type="password"
+                  value={editForm.weblogic_password || ''}
+                  onChange={(e) => setEditForm(prev => ({ ...prev, weblogic_password: e.target.value }))}
+                  placeholder="Enter new password or leave blank"
+                />
+              </InputGroup>
               
               <InputGroup>
-                <Label>OS User Name</Label>
+                <Label>OS User Name (Optional)</Label>
                 <Input
                   type="text"
                   value={editForm.os_user_name || ''}
                   onChange={(e) => setEditForm(prev => ({ ...prev, os_user_name: e.target.value }))}
+                  placeholder="Leave blank for direct DB/App user SSH login"
                 />
+                <small style={{ color: '#666', fontSize: '12px', marginTop: '4px', display: 'block' }}>
+                  For instances with OS user authentication, provide OS user credentials. For direct access, leave blank.
+                </small>
               </InputGroup>
 
               <InputGroup>
-                <Label>OS User Password (leave blank to keep current)</Label>
+                <Label>OS User Password (Optional - leave blank to keep current)</Label>
                 <Input
                   type="password"
                   value={editForm.os_user_password || ''}
@@ -2152,7 +2546,7 @@ const SuperAdminDashboard = ({ user }) => {
                 }}>
                   <strong>Name:</strong> {userToDelete.full_name}<br />
                   <strong>Email:</strong> {userToDelete.email}<br />
-                  <strong>Role:</strong> {userToDelete.role === 'dba' ? 'Database Administrator' : 'Developer'}
+                  <strong>Role:</strong> {userToDelete.role === 'superadmin' ? 'Super Administrator' : userToDelete.role === 'dba' ? 'Database Administrator' : 'Developer'}
                 </div>
               )}
               <p style={{ color: '#dc2626', fontSize: '14px', margin: '16px 0 0 0' }}>
@@ -2385,7 +2779,7 @@ const SuperAdminDashboard = ({ user }) => {
                           fontWeight: '600',
                           border: '1px solid #e5e5e5'
                         }}>
-                          {request.role === 'dba' ? 'Database Administrator' : 'Developer'}
+                          {request.role === 'superadmin' ? 'Super Administrator' : request.role === 'dba' ? 'Database Administrator' : 'Developer'}
                         </div>
                       </div>
                       <div>
@@ -2549,7 +2943,8 @@ const SuperAdminDashboard = ({ user }) => {
           </ModalContent>
         </Modal>
       )}
-    </DashboardContent>
+      </DashboardContent>
+    </DashboardContainer>
   );
 };
 

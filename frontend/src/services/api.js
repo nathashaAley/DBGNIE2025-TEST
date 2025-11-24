@@ -16,10 +16,10 @@ const api = axios.create({
   },
 });
 
-// Create a special instance for long-running queries (AI analysis)
+// Create a special instance for long-running queries (AI analysis, service bounces)
 const apiLongRunning = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 300000, // 5 minutes for log file fetching
+  timeout: 0, // No timeout - for very long operations like service bounces
   headers: {
     'Content-Type': 'application/json',
   },

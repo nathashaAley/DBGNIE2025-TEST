@@ -1,6 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import styled from 'styled-components';
-import { UserX, Download, Search, X, AlertCircle, CheckCircle, Filter } from 'lucide-react';
+import { UserX, Download, Search, X, AlertCircle, CheckCircle, Filter, Trash2, Shield, AlertTriangle, Info } from 'lucide-react';
 import api from '../services/api';
 
 // Styled Components
@@ -202,7 +202,7 @@ const SessionTable = styled.div`
 
 const TableHeader = styled.div`
   display: grid;
-  grid-template-columns: 120px 150px 150px 150px 120px 150px 1fr;
+  grid-template-columns: 80px 100px 120px 120px 100px 140px 200px 140px 120px;
   background: #f97316;
   color: white;
   padding: 16px;
@@ -219,10 +219,11 @@ const TableHeader = styled.div`
 
 const TableRow = styled.div`
   display: grid;
-  grid-template-columns: 120px 150px 150px 150px 120px 150px 1fr;
+  grid-template-columns: 80px 100px 120px 120px 100px 140px 200px 140px 120px;
   padding: 16px;
   border-bottom: 1px solid #e5e7eb;
   transition: background 0.2s;
+  align-items: center;
 
   &:hover {
     background: #fef3f2;
@@ -270,22 +271,157 @@ const StatsBanner = styled.div`
 const StatCard = styled.div`
   background: linear-gradient(135deg, #fef3f2, #fee2e2);
   border: 1px solid #fecaca;
-  border-radius: 12px;
-  padding: 20px;
+  border-radius: 8px;
+  padding: 12px 16px;
 
   .stat-value {
-    font-size: 32px;
+    font-size: 24px;
     font-weight: 700;
     color: #dc2626;
-    margin-bottom: 4px;
+    margin-bottom: 2px;
   }
 
   .stat-label {
-    font-size: 14px;
+    font-size: 12px;
     color: #6b7280;
     font-weight: 500;
   }
 `;
+
+const SafetyBadge = styled.span`
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+
+  &.safe {
+    background: #d1fae5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+  }
+
+  &.caution {
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #fcd34d;
+  }
+
+  &.critical {
+    background: #fee2e2;
+    color: #991b1b;
+    border: 1px solid #fecaca;
+  }
+`;
+
+const ActionButton = styled.button`
+  padding: 6px 12px;
+  border: none;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+
+  &.kill {
+    background: #fee2e2;
+    color: #dc2626;
+    border: 1px solid #fecaca;
+
+    &:hover:not(:disabled) {
+      background: #fecaca;
+      transform: translateY(-1px);
+    }
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+`;
+
+const FilterChips = styled.div`
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+`;
+
+const FilterChip = styled.button`
+  padding: 8px 16px;
+  border: 2px solid ${props => props.active ? '#f97316' : '#e5e7eb'};
+  background: ${props => props.active ? '#fff7ed' : 'white'};
+  color: ${props => props.active ? '#f97316' : '#6b7280'};
+  border-radius: 20px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  &:hover {
+    border-color: #f97316;
+    background: #fff7ed;
+    color: #f97316;
+  }
+`;
+
+// Session categorization helper
+const categorizeSession = (program) => {
+  const programUpper = program?.toUpperCase() || '';
+
+  // CRITICAL - EBS Concurrent Managers (DO NOT KILL)
+  const criticalPrograms = [
+    'FNDSCH', 'FNDSM', 'STANDARD@', 'OAF_CP_MGR', 'FNDIM',
+    'PASMGR', 'INVMGR', 'PODAMGR', 'OAMCOLMGR', 'RCVOLTM',
+    'INVTMRPM', 'FNDLIBR', 'OACORE', 'OPMN'
+  ];
+
+  // CAUTION - Important modules
+  const cautionPrograms = [
+    'CRM@', 'ICM@', 'IEU_', 'ALECDC', 'FNDICM'
+  ];
+
+  // Check for critical programs
+  if (criticalPrograms.some(prog => programUpper.includes(prog))) {
+    return {
+      category: 'critical',
+      level: 'DO NOT KILL',
+      icon: Shield,
+      color: '#991b1b',
+      description: 'EBS Concurrent Manager - Critical Process'
+    };
+  }
+
+  // Check for caution programs
+  if (cautionPrograms.some(prog => programUpper.includes(prog))) {
+    return {
+      category: 'caution',
+      level: 'USE CAUTION',
+      icon: AlertTriangle,
+      color: '#92400e',
+      description: 'Important Module - Verify before killing'
+    };
+  }
+
+  // SAFE - JDBC Thin Client and other user sessions
+  return {
+    category: 'safe',
+    level: 'SAFE TO KILL',
+    icon: Info,
+    color: '#065f46',
+    description: 'User session - Safe to terminate if inactive'
+  };
+};
 
 const InactiveSessionCard = ({ onClose, connectedDatabase, databaseName }) => {
   const [schemaFilter, setSchemaFilter] = useState('');
@@ -294,6 +430,9 @@ const InactiveSessionCard = ({ onClose, connectedDatabase, databaseName }) => {
   const [message, setMessage] = useState({ text: '', type: '' });
   const [sessionData, setSessionData] = useState(null);
   const [availableSchemas, setAvailableSchemas] = useState([]);
+  const [safetyFilter, setSafetyFilter] = useState('all'); // all, safe, caution, critical
+  const [killingSession, setKillingSession] = useState(null);
+  const [selectedSessions, setSelectedSessions] = useState([]);
 
   const resetForm = () => {
     setSchemaFilter('');
@@ -301,6 +440,93 @@ const InactiveSessionCard = ({ onClose, connectedDatabase, databaseName }) => {
     setMessage({ text: '', type: '' });
     setSessionData(null);
     setAvailableSchemas([]);
+    setSafetyFilter('all');
+    setSelectedSessions([]);
+  };
+
+  // Kill a single session
+  const killSession = async (sid, serial, program) => {
+    const safety = categorizeSession(program);
+
+    if (safety.category === 'critical') {
+      showMessage('⛔ Cannot kill CRITICAL system process! This is a concurrent manager.', 'error');
+      return;
+    }
+
+    const confirmMessage = safety.category === 'caution'
+      ? `⚠️ CAUTION: This is an important module session.\n\nProgram: ${program}\nSID: ${sid}, Serial#: ${serial}\n\nAre you sure you want to kill this session?`
+      : `Kill session?\n\nProgram: ${program}\nSID: ${sid}, Serial#: ${serial}`;
+
+    if (!window.confirm(confirmMessage)) return;
+
+    setKillingSession(`${sid}-${serial}`);
+
+    try {
+      const response = await api.post('/api/auth/sessions/kill/', {
+        database_id: connectedDatabase,
+        sid: sid,
+        serial: serial
+      });
+
+      if (response.data.status === 'success') {
+        showMessage(`✅ Session ${sid},${serial} killed successfully!`, 'success');
+        // Remove killed session from list
+        setSessionData(prev => ({
+          ...prev,
+          sessions: prev.sessions.filter(s => !(s.sid === sid && s.serial === serial)),
+          total_inactive: prev.total_inactive - 1
+        }));
+      } else {
+        showMessage(response.data.message || 'Failed to kill session', 'error');
+      }
+    } catch (error) {
+      console.error('Error killing session:', error);
+      showMessage(error.response?.data?.message || 'Failed to kill session', 'error');
+    } finally {
+      setKillingSession(null);
+    }
+  };
+
+  // Bulk kill safe sessions
+  const bulkKillSafeSessions = async () => {
+    const safeSessions = sessionData.sessions.filter(s => categorizeSession(s.program).category === 'safe');
+
+    if (safeSessions.length === 0) {
+      showMessage('No safe sessions to kill', 'error');
+      return;
+    }
+
+    const confirmMessage = `Kill ${safeSessions.length} SAFE sessions?\n\nThis will terminate all JDBC Thin Client and other user sessions.\n\nConcurrent Managers will NOT be affected.`;
+
+    if (!window.confirm(confirmMessage)) return;
+
+    setLoading(true);
+    let successCount = 0;
+    let failCount = 0;
+
+    for (const session of safeSessions) {
+      try {
+        const response = await api.post('/api/auth/sessions/kill/', {
+          database_id: connectedDatabase,
+          sid: session.sid,
+          serial: session.serial
+        });
+
+        if (response.data.status === 'success') {
+          successCount++;
+        } else {
+          failCount++;
+        }
+      } catch (error) {
+        failCount++;
+      }
+    }
+
+    setLoading(false);
+    showMessage(`✅ Killed ${successCount} sessions. ${failCount > 0 ? `Failed: ${failCount}` : ''}`, 'success');
+
+    // Refresh the list
+    fetchInactiveSessions();
   };
 
   const handleClose = () => {
@@ -348,10 +574,11 @@ const InactiveSessionCard = ({ onClose, connectedDatabase, databaseName }) => {
       return;
     }
 
-    const headers = ['SID', 'Serial#', 'Username', 'Schema', 'Status', 'Machine', 'Program', 'Logon Time', 'Last Call'];
+    const headers = ['SID', 'Serial#', 'Username', 'Schema', 'Status', 'Machine', 'Program', 'Safety Level', 'Logon Time', 'Last Call'];
     const csvRows = [headers.join(',')];
 
     sessionData.sessions.forEach(session => {
+      const safety = categorizeSession(session.program);
       const row = [
         session.sid,
         session.serial,
@@ -360,6 +587,7 @@ const InactiveSessionCard = ({ onClose, connectedDatabase, databaseName }) => {
         session.status,
         `"${session.machine}"`,
         `"${session.program}"`,
+        safety.level,
         session.logon_time,
         session.last_call_et
       ];
@@ -380,25 +608,47 @@ const InactiveSessionCard = ({ onClose, connectedDatabase, databaseName }) => {
     showMessage('Sessions exported successfully!', 'success');
   };
 
+  // Filter sessions based on safety filter
+  const filteredSessions = sessionData?.sessions.filter(session => {
+    if (safetyFilter === 'all') return true;
+    const safety = categorizeSession(session.program);
+    return safety.category === safetyFilter;
+  }) || [];
+
   return (
     <Modal show={true} onClick={handleClose}>
       <ModalContent show={true} onClick={e => e.stopPropagation()}>
         <ModalHeader>
           <div>
-            <h2 style={{ margin: 0, color: '#1f2937', display: 'flex', alignItems: 'center', gap: '12px', fontSize: '20px', fontWeight: '700', letterSpacing: '-0.01em' }}>
-              <UserX size={24} color="#f97316" />
+            <h2 style={{ margin: 0, color: '#1f2937', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '18px', fontWeight: '700', letterSpacing: '-0.01em' }}>
+              <UserX size={20} color="#f97316" />
               Inactive Sessions Monitor
             </h2>
-            <p style={{ margin: '2px 0 0 0', color: '#6b7280', fontSize: '13px', fontWeight: '500', paddingLeft: '36px' }}>
+            <p style={{ margin: '2px 0 0 0', color: '#6b7280', fontSize: '12px', fontWeight: '500', paddingLeft: '28px' }}>
               {databaseName
                 ? `From: ${databaseName}`
                 : 'Connect to a database'
               }
             </p>
           </div>
-          <Button className="secondary" onClick={handleClose}>
-            <X size={20} />
-          </Button>
+          <button
+            onClick={handleClose}
+            style={{
+              padding: '6px',
+              background: '#f3f4f6',
+              border: 'none',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              transition: 'all 0.2s'
+            }}
+            onMouseEnter={(e) => e.target.style.background = '#e5e7eb'}
+            onMouseLeave={(e) => e.target.style.background = '#f3f4f6'}
+          >
+            <X size={16} />
+          </button>
         </ModalHeader>
 
           <ModalBody>
@@ -461,19 +711,48 @@ const InactiveSessionCard = ({ onClose, connectedDatabase, databaseName }) => {
             ) : sessionData && sessionData.sessions ? (
               <>
                 <StatsBanner>
-                  <StatCard>
-                    <div className="stat-value">{sessionData.total_inactive || 0}</div>
-                    <div className="stat-label">Total Inactive Sessions</div>
+                  <StatCard style={{ background: 'linear-gradient(135deg, #d1fae5, #a7f3d0)', borderColor: '#10b981' }}>
+                    <div className="stat-value" style={{ color: '#065f46' }}>
+                      {sessionData.sessions.filter(s => categorizeSession(s.program).category === 'safe').length}
+                    </div>
+                    <div className="stat-label">Safe to Kill</div>
+                  </StatCard>
+                  <StatCard style={{ background: 'linear-gradient(135deg, #fef3c7, #fde68a)', borderColor: '#f59e0b' }}>
+                    <div className="stat-value" style={{ color: '#92400e' }}>
+                      {sessionData.sessions.filter(s => categorizeSession(s.program).category === 'caution').length}
+                    </div>
+                    <div className="stat-label">Use Caution</div>
                   </StatCard>
                   <StatCard>
-                    <div className="stat-value">{sessionData.unique_schemas || 0}</div>
-                    <div className="stat-label">Unique Schemas</div>
+                    <div className="stat-value">
+                      {sessionData.sessions.filter(s => categorizeSession(s.program).category === 'critical').length}
+                    </div>
+                    <div className="stat-label">Critical (Protected)</div>
                   </StatCard>
-                  <StatCard>
-                    <div className="stat-value">{sessionData.sessions.length}</div>
-                    <div className="stat-label">Filtered Results</div>
+                  <StatCard style={{ background: 'linear-gradient(135deg, #e0e7ff, #c7d2fe)', borderColor: '#6366f1' }}>
+                    <div className="stat-value" style={{ color: '#4338ca' }}>{sessionData.sessions.length}</div>
+                    <div className="stat-label">Total Displayed</div>
                   </StatCard>
                 </StatsBanner>
+
+                <FilterChips>
+                  <FilterChip active={safetyFilter === 'all'} onClick={() => setSafetyFilter('all')}>
+                    <Info size={14} />
+                    Show All ({sessionData.sessions.length})
+                  </FilterChip>
+                  <FilterChip active={safetyFilter === 'safe'} onClick={() => setSafetyFilter('safe')}>
+                    <CheckCircle size={14} />
+                    Safe Only ({sessionData.sessions.filter(s => categorizeSession(s.program).category === 'safe').length})
+                  </FilterChip>
+                  <FilterChip active={safetyFilter === 'caution'} onClick={() => setSafetyFilter('caution')}>
+                    <AlertTriangle size={14} />
+                    Caution ({sessionData.sessions.filter(s => categorizeSession(s.program).category === 'caution').length})
+                  </FilterChip>
+                  <FilterChip active={safetyFilter === 'critical'} onClick={() => setSafetyFilter('critical')}>
+                    <Shield size={14} />
+                    Critical ({sessionData.sessions.filter(s => categorizeSession(s.program).category === 'critical').length})
+                  </FilterChip>
+                </FilterChips>
 
                 {availableSchemas.length > 0 && (
                   <div style={{
@@ -488,17 +767,30 @@ const InactiveSessionCard = ({ onClose, connectedDatabase, databaseName }) => {
                   </div>
                 )}
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', gap: '12px', flexWrap: 'wrap' }}>
                   <h3 style={{ margin: 0, color: '#374151' }}>
-                    Session Results ({sessionData.sessions.length})
+                    Session Results ({filteredSessions.length})
                   </h3>
-                  <Button className="secondary" onClick={downloadCSV}>
-                    <Download size={16} />
-                    Export CSV
-                  </Button>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    {sessionData.sessions.filter(s => categorizeSession(s.program).category === 'safe').length > 0 && (
+                      <Button
+                        className="primary"
+                        onClick={bulkKillSafeSessions}
+                        disabled={loading}
+                        style={{ background: 'linear-gradient(135deg, #dc2626, #991b1b)' }}
+                      >
+                        <Trash2 size={16} />
+                        Kill All Safe Sessions ({sessionData.sessions.filter(s => categorizeSession(s.program).category === 'safe').length})
+                      </Button>
+                    )}
+                    <Button className="secondary" onClick={downloadCSV}>
+                      <Download size={16} />
+                      Export CSV
+                    </Button>
+                  </div>
                 </div>
 
-                {sessionData.sessions.length === 0 ? (
+                {filteredSessions.length === 0 ? (
                   <div style={{
                     textAlign: 'center',
                     padding: '40px',
@@ -506,7 +798,7 @@ const InactiveSessionCard = ({ onClose, connectedDatabase, databaseName }) => {
                     background: '#f9fafb',
                     borderRadius: '12px'
                   }}>
-                    No inactive sessions found matching your criteria.
+                    No sessions found matching your filters.
                   </div>
                 ) : (
                   <SessionTable>
@@ -518,18 +810,52 @@ const InactiveSessionCard = ({ onClose, connectedDatabase, databaseName }) => {
                       <div className="header-cell">Status</div>
                       <div className="header-cell">Machine</div>
                       <div className="header-cell">Program</div>
+                      <div className="header-cell">Safety Level</div>
+                      <div className="header-cell">Action</div>
                     </TableHeader>
-                    {sessionData.sessions.map((session, index) => (
-                      <TableRow key={index}>
-                        <Cell className="cell highlight" data-label="SID:">{session.sid}</Cell>
-                        <Cell className="cell" data-label="Serial#:">{session.serial}</Cell>
-                        <Cell className="cell" data-label="Username:">{session.username}</Cell>
-                        <Cell className="cell" data-label="Schema:">{session.schemaname}</Cell>
-                        <Cell className="cell highlight" data-label="Status:">{session.status}</Cell>
-                        <Cell className="cell" data-label="Machine:">{session.machine}</Cell>
-                        <Cell className="cell" data-label="Program:" title={session.program}>{session.program}</Cell>
-                      </TableRow>
-                    ))}
+                    {filteredSessions.map((session, index) => {
+                      const safety = categorizeSession(session.program);
+                      const SafetyIcon = safety.icon;
+                      const isKilling = killingSession === `${session.sid}-${session.serial}`;
+
+                      return (
+                        <TableRow key={index}>
+                          <Cell className="cell highlight" data-label="SID:">{session.sid}</Cell>
+                          <Cell className="cell" data-label="Serial#:">{session.serial}</Cell>
+                          <Cell className="cell" data-label="Username:">{session.username}</Cell>
+                          <Cell className="cell" data-label="Schema:">{session.schemaname}</Cell>
+                          <Cell className="cell highlight" data-label="Status:">{session.status}</Cell>
+                          <Cell className="cell" data-label="Machine:" title={session.machine}>{session.machine}</Cell>
+                          <Cell className="cell" data-label="Program:" title={session.program}>{session.program}</Cell>
+                          <Cell className="cell" data-label="Safety:">
+                            <SafetyBadge className={safety.category} title={safety.description}>
+                              <SafetyIcon size={10} />
+                              {safety.level}
+                            </SafetyBadge>
+                          </Cell>
+                          <Cell className="cell" data-label="Action:">
+                            <ActionButton
+                              className="kill"
+                              onClick={() => killSession(session.sid, session.serial, session.program)}
+                              disabled={safety.category === 'critical' || isKilling}
+                              title={safety.category === 'critical' ? 'Cannot kill critical system process' : 'Kill this session'}
+                            >
+                              {isKilling ? (
+                                <>
+                                  <div className="spinner" style={{ width: '12px', height: '12px', border: '2px solid #fecaca', borderTopColor: '#dc2626' }}></div>
+                                  Killing...
+                                </>
+                              ) : (
+                                <>
+                                  <Trash2 size={12} />
+                                  Kill
+                                </>
+                              )}
+                            </ActionButton>
+                          </Cell>
+                        </TableRow>
+                      );
+                    })}
                   </SessionTable>
                 )}
               </>

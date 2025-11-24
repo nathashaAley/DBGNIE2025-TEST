@@ -14,9 +14,40 @@ import time
 from datetime import datetime, timedelta
 from django.http import StreamingHttpResponse
 from .models import Database
-from .utils import DatabaseConnectionTester
+from .utils import DatabaseConnectionTester, get_ssh_credentials, build_ssh_command
 
 logger = logging.getLogger(__name__)
+
+# Simple in-memory cache for monitoring data to reduce SSH connections
+_monitoring_cache = {}
+_cache_lock = threading.Lock()
+CACHE_TTL = 30  # Cache for 30 seconds
+
+
+def get_cached_monitoring_data(cache_key):
+    """Get cached monitoring data if available and not expired"""
+    with _cache_lock:
+        if cache_key in _monitoring_cache:
+            data, timestamp = _monitoring_cache[cache_key]
+            if (datetime.now() - timestamp).total_seconds() < CACHE_TTL:
+                logger.info(f"Returning cached data for {cache_key} (age: {(datetime.now() - timestamp).total_seconds():.1f}s)")
+                return data
+            else:
+                # Cache expired, remove it
+                del _monitoring_cache[cache_key]
+    return None
+
+
+def set_cached_monitoring_data(cache_key, data):
+    """Store monitoring data in cache"""
+    with _cache_lock:
+        _monitoring_cache[cache_key] = (data, datetime.now())
+        # Clean up old cache entries (keep max 100 items)
+        if len(_monitoring_cache) > 100:
+            # Remove oldest entries
+            sorted_keys = sorted(_monitoring_cache.items(), key=lambda x: x[1][1])
+            for key, _ in sorted_keys[:20]:  # Remove oldest 20
+                del _monitoring_cache[key]
 
 
 class DatabaseMonitoring:
@@ -66,17 +97,19 @@ class DatabaseMonitoring:
         try:
             cursor = connection.cursor()
             
-            # Enhanced tablespace query with datafile count
+            # Enhanced tablespace query with proper handling for temporary tablespaces
+            # TEMP tablespace usage is calculated using v$tempseg_usage (actual segment usage)
+            # not v$temp_extent_pool (which shows cached/allocated space and can be misleading)
             query = """
             SELECT
                 t.tablespace_name,
                 ROUND(NVL(total_bytes.total_mb, 0), 2) as total_space_mb,
-                ROUND(NVL(total_bytes.total_mb, 0) - NVL(free_bytes.free_mb, 0), 2) as used_space_mb,
-                ROUND(NVL(free_bytes.free_mb, 0), 2) as free_space_mb,
+                ROUND(NVL(used_bytes.used_mb, 0), 2) as used_space_mb,
+                ROUND(NVL(total_bytes.total_mb, 0) - NVL(used_bytes.used_mb, 0), 2) as free_space_mb,
                 ROUND(
                     CASE
                         WHEN NVL(total_bytes.total_mb, 0) > 0
-                        THEN ((NVL(total_bytes.total_mb, 0) - NVL(free_bytes.free_mb, 0)) / NVL(total_bytes.total_mb, 0)) * 100
+                        THEN (NVL(used_bytes.used_mb, 0) / NVL(total_bytes.total_mb, 0)) * 100
                         ELSE 0
                     END, 2
                 ) as usage_percentage,
@@ -87,24 +120,53 @@ class DatabaseMonitoring:
                 NVL(datafile_counts.datafile_count, 0) as datafile_count
             FROM dba_tablespaces t
             LEFT JOIN (
+                -- Get total size from data files
                 SELECT tablespace_name, SUM(bytes)/1024/1024 as total_mb
                 FROM dba_data_files
                 GROUP BY tablespace_name
                 UNION ALL
+                -- Get total size from temp files
                 SELECT tablespace_name, SUM(bytes)/1024/1024 as total_mb
                 FROM dba_temp_files
                 GROUP BY tablespace_name
             ) total_bytes ON t.tablespace_name = total_bytes.tablespace_name
             LEFT JOIN (
-                SELECT tablespace_name, SUM(bytes)/1024/1024 as free_mb
-                FROM dba_free_space
-                GROUP BY tablespace_name
-            ) free_bytes ON t.tablespace_name = free_bytes.tablespace_name
+                -- Get USED space for PERMANENT tablespaces
+                -- Used = Total allocated - Free space
+                SELECT
+                    d.tablespace_name,
+                    ROUND((NVL(a.bytes, 0) - NVL(f.bytes, 0))/1024/1024, 2) as used_mb
+                FROM
+                    dba_tablespaces d
+                LEFT JOIN (
+                    SELECT tablespace_name, SUM(bytes) bytes
+                    FROM dba_data_files
+                    GROUP BY tablespace_name
+                ) a ON d.tablespace_name = a.tablespace_name
+                LEFT JOIN (
+                    SELECT tablespace_name, SUM(bytes) bytes
+                    FROM dba_free_space
+                    GROUP BY tablespace_name
+                ) f ON d.tablespace_name = f.tablespace_name
+                WHERE d.contents != 'TEMPORARY'
+
+                UNION ALL
+
+                -- Get USED space for TEMPORARY tablespaces from v$tempseg_usage
+                -- This shows actual temporary segment usage, not just cached space
+                SELECT
+                    tablespace,
+                    ROUND(NVL(SUM(blocks * (SELECT TO_NUMBER(value) FROM v$parameter WHERE name = 'db_block_size')), 0)/1024/1024, 2) as used_mb
+                FROM v$tempseg_usage
+                GROUP BY tablespace
+            ) used_bytes ON t.tablespace_name = used_bytes.tablespace_name
             LEFT JOIN (
+                -- Count data files
                 SELECT tablespace_name, COUNT(*) as datafile_count
                 FROM dba_data_files
                 GROUP BY tablespace_name
                 UNION ALL
+                -- Count temp files
                 SELECT tablespace_name, COUNT(*) as datafile_count
                 FROM dba_temp_files
                 GROUP BY tablespace_name
@@ -345,33 +407,40 @@ class DatabaseMonitoring:
         Get mount space monitoring information using SSH connection
         """
         try:
-            # Check for required SSH credentials
-            missing_fields = []
-            if not database.application_hostname:
-                missing_fields.append('application_hostname')
-            if not database.os_user_name:
-                missing_fields.append('os_user_name')
-            if not database.os_user_password:
-                missing_fields.append('os_user_password')
+            # Get SSH credentials - mount space is typically checked from DB tier
+            # but can use application_hostname as fallback
+            ssh_creds = get_ssh_credentials(database, operation_type='database')
 
-            if missing_fields:
-                logger.warning(f"Missing SSH credentials for database {database.id}: {', '.join(missing_fields)}")
+            # Use application_hostname if db_hostname is not available
+            if not ssh_creds['hostname'] and database.application_hostname:
+                ssh_creds['hostname'] = database.application_hostname
+
+            # Validate credentials
+            if not ssh_creds['hostname']:
+                logger.warning(f"No hostname configured for database {database.id}")
                 return {
                     'error': 'SSH connection details not configured for this database',
-                    'missing_fields': missing_fields,
-                    'details': f"Please configure: {', '.join(missing_fields)}"
+                    'details': 'Please configure db_hostname or application_hostname'
+                }
+
+            if not ssh_creds['ssh_username'] or not ssh_creds['ssh_password']:
+                logger.warning(f"SSH credentials missing for database {database.id}")
+                return {
+                    'error': 'SSH credentials not configured',
+                    'details': 'Please provide either OS user credentials or DB user credentials for direct login.'
                 }
 
             import paramiko
             ssh_client = paramiko.SSHClient()
             ssh_client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            
+
             # Connect via SSH with optimized settings
+            logger.info(f"Mount Space: Connecting to {ssh_creds['hostname']} as {ssh_creds['ssh_username']} ({'TKD mode' if ssh_creds['needs_sudo_su'] else 'TEST mode'})")
             ssh_client.connect(
-                hostname=database.application_hostname,
-                port=database.ssh_port or 22,
-                username=database.os_user_name,
-                password=database.os_user_password,
+                hostname=ssh_creds['hostname'],
+                port=ssh_creds['ssh_port'],
+                username=ssh_creds['ssh_username'],
+                password=ssh_creds['ssh_password'],
                 timeout=15,  # Increased timeout for slow networks
                 banner_timeout=15,
                 auth_timeout=15
@@ -1365,7 +1434,7 @@ def cpu_utilization_view(request, database_id):
     from datetime import datetime, timedelta
     import random
     import math
-    
+
     try:
         # Get database configuration
         try:
@@ -1375,6 +1444,17 @@ def cpu_utilization_view(request, database_id):
                 'success': False,
                 'error': 'Database not found'
             }, status=status.HTTP_404_NOT_FOUND)
+
+        # Get time range from query params
+        time_range = request.query_params.get('range', '1h')
+
+        # Create cache key
+        cache_key = f"cpu_{database_id}_{time_range}"
+
+        # Check cache first
+        cached_data = get_cached_monitoring_data(cache_key)
+        if cached_data:
+            return Response(cached_data)
         
         # Check user access
         if request.user.role in ['dba', 'user']:
@@ -1392,27 +1472,28 @@ def cpu_utilization_view(request, database_id):
         elif time_range == '24h':
             range_minutes = 1440
         
-        # Get SSH credentials using existing fields in your Database model
-        ssh_host = database.db_hostname or database.application_hostname
-        ssh_user = database.os_user_name  # Use existing OS user field
-        ssh_pass = database.os_user_password  # Use existing OS password field
-        ssh_port = database.ssh_port or 22  # Use existing SSH port field
-        ssh_user_db = database.db_user  # Use existing DB user field
-        
-        # Debug logging to see what credentials we have
-        logger.info(f"SSH Debug for database {database_id} ({database.db_name}):")
-        logger.info(f"  ssh_host: {ssh_host}")
-        logger.info(f"  ssh_user: {ssh_user}")
-        logger.info(f"  ssh_pass: {'***' if ssh_pass else None}")
-        logger.info(f"  ssh_port: {ssh_port}")
-        logger.info(f"  ssh_user_db: {ssh_user_db}")
+        # Get SSH credentials using helper function (database operation type)
+        ssh_creds = get_ssh_credentials(database, operation_type='database')
 
-        if not all([ssh_host, ssh_user, ssh_pass]):
+        # Use application_hostname as fallback if db_hostname not available
+        if not ssh_creds['hostname'] and database.application_hostname:
+            ssh_creds['hostname'] = database.application_hostname
+
+        # Debug logging
+        logger.info(f"CPU Monitoring SSH for database {database_id} ({database.db_name}):")
+        logger.info(f"  ssh_host: {ssh_creds['hostname']}")
+        logger.info(f"  ssh_user: {ssh_creds['ssh_username']}")
+        logger.info(f"  ssh_pass: {'***' if ssh_creds['ssh_password'] else None}")
+        logger.info(f"  ssh_port: {ssh_creds['ssh_port']}")
+        logger.info(f"  needs_sudo_su: {ssh_creds['needs_sudo_su']}")
+        logger.info(f"  target_user: {ssh_creds['target_user']}")
+
+        if not ssh_creds['hostname'] or not ssh_creds['ssh_username'] or not ssh_creds['ssh_password']:
             missing_fields = []
-            if not ssh_host: missing_fields.append("ssh_host (db_hostname or application_hostname)")
-            if not ssh_user: missing_fields.append("ssh_user (os_user_name)")
-            if not ssh_pass: missing_fields.append("ssh_pass (os_user_password)")
-            
+            if not ssh_creds['hostname']: missing_fields.append("hostname (db_hostname or application_hostname)")
+            if not ssh_creds['ssh_username']: missing_fields.append("ssh_username")
+            if not ssh_creds['ssh_password']: missing_fields.append("ssh_password")
+
             logger.warning(f"Missing SSH credentials for database {database_id}: {', '.join(missing_fields)}")
             # Return sample data instead of error
             cpu_data = generate_sample_cpu_data(range_minutes)
@@ -1429,10 +1510,56 @@ def cpu_utilization_view(request, database_id):
             })
         
         try:
-            # SSH connection to get real CPU data
-            ssh = paramiko.SSHClient()
-            ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            ssh.connect(hostname=ssh_host, port=ssh_port, username=ssh_user, password=ssh_pass, timeout=15)
+            # Add connection retry logic with exponential backoff
+            import time
+            max_retries = 2
+            retry_delay = 0.5
+
+            ssh = None
+            last_error = None
+
+            for attempt in range(max_retries):
+                try:
+                    # SSH connection to get real CPU data
+                    ssh = paramiko.SSHClient()
+                    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+
+                    # Add TCP keepalive and disable compression for better stability
+                    ssh.connect(
+                        hostname=ssh_creds['hostname'],
+                        port=ssh_creds['ssh_port'],
+                        username=ssh_creds['ssh_username'],
+                        password=ssh_creds['ssh_password'],
+                        timeout=10,  # Shorter timeout
+                        look_for_keys=False,  # Don't look for SSH keys
+                        allow_agent=False,  # Don't use SSH agent
+                        compress=False  # Disable compression for stability
+                    )
+
+                    # Connection successful
+                    logger.info(f"SSH connected to {ssh_creds['hostname']} as {ssh_creds['ssh_username']} (attempt {attempt + 1}) - Mode: {'TKD' if ssh_creds['needs_sudo_su'] else 'TEST'}")
+                    break
+
+                except Exception as conn_error:
+                    last_error = conn_error
+                    logger.warning(f"SSH connection attempt {attempt + 1} failed: {str(conn_error)}")
+
+                    if ssh:
+                        try:
+                            ssh.close()
+                        except:
+                            pass
+                        ssh = None
+
+                    if attempt < max_retries - 1:
+                        time.sleep(retry_delay)
+                        retry_delay *= 2  # Exponential backoff
+                    else:
+                        # All retries failed
+                        raise last_error
+
+            if not ssh or not ssh.get_transport() or not ssh.get_transport().is_active():
+                raise Exception("Failed to establish SSH connection after retries")
             
             # Execute commands to get system info (similar to your Flask code)
             commands = {
@@ -1444,21 +1571,18 @@ def cpu_utilization_view(request, database_id):
             results = {}
             for key, cmd in commands.items():
                 try:
-                    if ssh_user_db:
-                        # Use sudo to switch to database user
-                        full_cmd = f"echo '{ssh_pass}' | sudo -S su - {ssh_user_db} -c '{cmd}'"
-                    else:
-                        full_cmd = cmd
-                    
+                    # Build command based on mode
+                    full_cmd = build_ssh_command(cmd, ssh_creds)
+
                     stdin, stdout, stderr = ssh.exec_command(full_cmd)
                     output = stdout.read().decode().strip()
-                    
+
                     # Filter out password prompts
-                    filtered_output = '\n'.join([line for line in output.split('\n') 
+                    filtered_output = '\n'.join([line for line in output.split('\n')
                                                if not '[sudo] password for' in line])
-                    
+
                     results[key] = filtered_output
-                    
+
                 except Exception as cmd_error:
                     logger.error(f"Error executing {key} command: {cmd_error}")
                     results[key] = "0"
@@ -1468,11 +1592,11 @@ def cpu_utilization_view(request, database_id):
             # Parse load average to get CPU percentage
             current_cpu = parse_cpu_from_results(results)
             logger.info(f"Real CPU data fetched for {database.db_name}: {current_cpu}%")
-            
+
             # Generate time series data based on real current value
             cpu_data = generate_cpu_time_series_with_real_data(current_cpu, range_minutes)
-            
-            return Response({
+
+            response_data = {
                 'success': True,
                 'data': cpu_data,
                 'instance': {
@@ -1481,7 +1605,12 @@ def cpu_utilization_view(request, database_id):
                     'type': 'Oracle'
                 },
                 'timestamp': datetime.now().isoformat()
-            })
+            }
+
+            # Cache the successful response
+            set_cached_monitoring_data(cache_key, response_data)
+
+            return Response(response_data)
             
         except Exception as ssh_error:
             logger.error(f"SSH connection failed for database {database_id}: {str(ssh_error)}")
@@ -1511,25 +1640,55 @@ def parse_cpu_from_results(results):
     """Parse SSH command results to get CPU utilization percentage"""
     try:
         loadavg_output = results.get('loadavg', '')
+
+        # Log raw output for debugging
+        logger.debug(f"Raw loadavg output: '{loadavg_output}'")
+        logger.debug(f"Raw cpu_count output: '{results.get('cpu_count', '')}'")
+
+        # Clean the output - remove password prompts and asterisks
         if loadavg_output:
-            loadavg_parts = loadavg_output.split()
-            if len(loadavg_parts) >= 1:
-                load_1min = float(loadavg_parts[0])
-                
-                # Get CPU count for normalization
-                cpu_count_str = results.get('cpu_count', '1')
-                cpu_count = int(cpu_count_str) if cpu_count_str.isdigit() else 1
-                
-                # Convert load average to percentage
-                cpu_percentage = (load_1min / cpu_count) * 100
-                
-                # Cap at 100%
-                return min(100.0, max(0.0, cpu_percentage))
-        
+            # Remove lines with sudo password prompts or asterisks
+            cleaned_lines = []
+            for line in loadavg_output.split('\n'):
+                line = line.strip()
+                # Skip lines with sudo prompts, passwords, or just asterisks
+                if ('[sudo]' not in line.lower() and
+                    'password' not in line.lower() and
+                    not all(c in '*\t\n\r ' for c in line) and
+                    line):
+                    cleaned_lines.append(line)
+
+            if cleaned_lines:
+                loadavg_output = cleaned_lines[0]  # Take first valid line
+                logger.debug(f"Cleaned loadavg output: '{loadavg_output}'")
+
+                loadavg_parts = loadavg_output.split()
+                if len(loadavg_parts) >= 1:
+                    # Try to parse the load average
+                    try:
+                        load_1min = float(loadavg_parts[0])
+                    except ValueError:
+                        logger.warning(f"Could not parse load value: '{loadavg_parts[0]}'")
+                        return 25.0
+
+                    # Get CPU count for normalization
+                    cpu_count_str = results.get('cpu_count', '1')
+                    # Clean cpu_count too
+                    cpu_count_str = ''.join(c for c in cpu_count_str if c.isdigit())
+                    cpu_count = int(cpu_count_str) if cpu_count_str else 1
+
+                    # Convert load average to percentage
+                    cpu_percentage = (load_1min / cpu_count) * 100
+
+                    # Cap at 100%
+                    return min(100.0, max(0.0, cpu_percentage))
+
+        logger.warning("No valid loadavg data found, using default")
         return 25.0  # Default fallback
-        
+
     except Exception as e:
         logger.error(f"Error parsing CPU results: {str(e)}")
+        logger.error(f"Results were: {results}")
         return 25.0
 
 
@@ -1576,8 +1735,8 @@ def ebs_responsibilities_request_view(request):
         
         # Validate required fields
         required_fields = [
-            'database_id', 'database_name', 'responsibility_name', 
-            'responsibility_key', 'application_name', 'user_email', 'user_name'
+            'database_id', 'database_name', 'responsibility_name',
+            'responsibility_key', 'application_name', 'application_short_name', 'user_email', 'user_name'
         ]
         
         for field in required_fields:
@@ -1622,10 +1781,13 @@ def ebs_responsibilities_request_view(request):
         from .models import Request
         
         # Create description with date information
+        # Store all required fields for fnd_user_pkg.addresp API call
         description = (f"User: {data['user_name']} ({data['user_email']})\n"
                       f"Responsibility: {data['responsibility_name']}\n"
                       f"Key: {data['responsibility_key']}\n"
                       f"Application: {data['application_name']}\n"
+                      f"App Short Name: {data['application_short_name']}\n"
+                      f"Security Group: STANDARD\n"
                       f"Database: {data['database_name']}\n"
                       f"Justification: {data.get('justification', 'Requesting re-activation of expired responsibility')}\n")
         
@@ -1738,15 +1900,17 @@ def ebs_responsibilities_view(request, database_id):
                     # Continue anyway in case it's not a pluggable database
             
             # Execute the EBS responsibilities query
+            # Using proper joins with fnd_application and fnd_application_tl
             query = """
             SELECT fu.user_name,
                    fu.email_address,
                    frv.responsibility_name,
                    frv.responsibility_key,
-                   fa.application_name,
+                   fa.application_short_name,
+                   fat.application_name,
                    furg.start_date,
                    furg.end_date,
-                   CASE 
+                   CASE
                        WHEN furg.end_date IS NULL OR furg.end_date > SYSDATE THEN 'Y'
                        ELSE 'N'
                    END as is_active
@@ -1755,15 +1919,18 @@ def ebs_responsibilities_view(request, database_id):
                      ON fu.user_id = furg.user_id
                    JOIN apps.fnd_responsibility_vl frv
                      ON furg.responsibility_id = frv.responsibility_id
-                   JOIN apps.fnd_application_vl fa
+                   JOIN apps.fnd_application fa
                      ON frv.application_id = fa.application_id
+                   JOIN apps.fnd_application_tl fat
+                     ON fa.application_id = fat.application_id
+                    AND fat.language = USERENV('LANG')
             WHERE  UPPER(fu.email_address) = UPPER(:email)
             ORDER BY frv.responsibility_name
             """
-            
+
             cursor.execute(query, {'email': email})
             results = cursor.fetchall()
-            
+
             # Format the results
             responsibilities = []
             for i, row in enumerate(results):
@@ -1773,10 +1940,11 @@ def ebs_responsibilities_view(request, database_id):
                     'email_address': row[1],
                     'responsibility_name': row[2],
                     'responsibility_key': row[3],
-                    'application_name': row[4],
-                    'start_date': row[5].strftime('%Y-%m-%d') if row[5] else None,
-                    'end_date': row[6].strftime('%Y-%m-%d') if row[6] else None,
-                    'is_active': row[7] == 'Y'
+                    'application_short_name': row[4] or 'UNKNOWN',  # RESP_APP for fnd_user_pkg.addresp
+                    'application_name': row[5] or 'Unknown Application',
+                    'start_date': row[6].strftime('%Y-%m-%d') if row[6] else None,
+                    'end_date': row[7].strftime('%Y-%m-%d') if row[7] else None,
+                    'is_active': row[8] == 'Y'
                 })
             
             cursor.close()
@@ -1867,25 +2035,29 @@ def ebs_all_responsibilities_view(request, database_id):
                     # Continue anyway in case it's not a pluggable database
             
             # Execute the query to fetch all EBS responsibilities (with row limit to prevent timeout)
+            # Using proper joins with fnd_application and fnd_application_tl
             query = """
             SELECT * FROM (
                 SELECT frv.responsibility_id,
                        frv.responsibility_name,
                        frv.responsibility_key,
-                       fa.application_name,
+                       fa.application_short_name,
+                       fat.application_name,
                        frv.start_date,
                        frv.end_date
                 FROM apps.fnd_responsibility_vl frv
-                JOIN apps.fnd_application_vl fa ON frv.application_id = fa.application_id
-                ORDER BY fa.application_name, frv.responsibility_name
+                JOIN apps.fnd_application fa ON frv.application_id = fa.application_id
+                JOIN apps.fnd_application_tl fat ON fa.application_id = fat.application_id
+                    AND fat.language = USERENV('LANG')
+                ORDER BY fat.application_name, frv.responsibility_name
             ) WHERE ROWNUM <= 5000
             """
-            
+
             logger.info(f"Executing query to fetch all EBS responsibilities from {db_or_error.db_name}")
             cursor.execute(query)
             results = cursor.fetchall()
             logger.info(f"Query executed successfully, fetched {len(results)} responsibility records")
-            
+
             # Format the results
             responsibilities = []
             for row in results:
@@ -1893,9 +2065,10 @@ def ebs_all_responsibilities_view(request, database_id):
                     'responsibility_id': row[0],
                     'responsibility_name': row[1],
                     'responsibility_key': row[2],
-                    'application_name': row[3],
-                    'start_date': row[4].strftime('%Y-%m-%d') if row[4] else None,
-                    'end_date': row[5].strftime('%Y-%m-%d') if row[5] else None
+                    'application_short_name': row[3],  # RESP_APP for fnd_user_pkg.addresp
+                    'application_name': row[4],
+                    'start_date': row[5].strftime('%Y-%m-%d') if row[5] else None,
+                    'end_date': row[6].strftime('%Y-%m-%d') if row[6] else None
                 })
             
             cursor.close()
@@ -2758,10 +2931,8 @@ def get_tablespace_datafiles(request, tablespace_name):
                 'error': 'Database ID is required'
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Get database connection
         connection, db_or_error = DatabaseMonitoring.get_database_connection(database_id, request.user)
         if connection is None:
-            # Connection failed, db_or_error contains error dict
             error_msg = db_or_error.get('error', 'Connection failed') if isinstance(db_or_error, dict) else 'Connection failed'
             return Response({
                 'success': False,
@@ -2771,50 +2942,157 @@ def get_tablespace_datafiles(request, tablespace_name):
         try:
             cursor = connection.cursor()
 
-            # Query to get datafiles for the specific tablespace
-            query = """
-                SELECT
-                    file_name,
-                    ROUND(bytes/1024/1024, 2) as size_mb,
-                    ROUND(bytes/1024/1024/1024, 2) as size_gb,
-                    tablespace_name,
-                    status,
-                    autoextensible,
-                    ROUND(maxbytes/1024/1024, 2) as max_size_mb,
-                    file_id
-                FROM dba_data_files
+            check_query = """
+                SELECT contents
+                FROM dba_tablespaces
                 WHERE UPPER(tablespace_name) = UPPER(:tablespace_name)
-                ORDER BY file_id
             """
 
-            logger.info(f"Executing query for tablespace: {tablespace_name}")
+            logger.info(f"Checking tablespace type for: {tablespace_name}")
+            cursor.execute(check_query, {'tablespace_name': tablespace_name})
+            tablespace_type_result = cursor.fetchone()
+
+            if not tablespace_type_result:
+                cursor.close()
+                connection.close()
+                return Response({
+                    'success': False,
+                    'error': f'Tablespace {tablespace_name} not found'
+                }, status=status.HTTP_404_NOT_FOUND)
+
+            contents = tablespace_type_result[0]
+            is_temporary = contents == 'TEMPORARY'
+            logger.info(f"Tablespace {tablespace_name} type: {contents}, is_temporary: {is_temporary}")
+
+            if is_temporary:
+                query = """
+                    SELECT 
+                        d.status,
+                        d.tablespace_name,
+                        d.contents,
+                        ROUND(NVL(a.bytes / 1024 / 1024 / 1024, 0), 2) as size_gb,
+                        ROUND(NVL(t.bytes_cached / 1024 / 1024 / 1024, 0), 2) as used_gb,
+                        ROUND(NVL((a.bytes - NVL(t.bytes_cached, 0)) / 1024 / 1024 / 1024, 0), 2) as free_gb,
+                        ROUND(NVL(t.bytes_cached / a.bytes * 100, 0), 2) as used_percent
+                    FROM sys.dba_tablespaces d
+                    LEFT JOIN (
+                        SELECT tablespace_name, SUM(bytes) bytes 
+                        FROM dba_temp_files 
+                        GROUP BY tablespace_name
+                    ) a ON d.tablespace_name = a.tablespace_name
+                    LEFT JOIN (
+                        SELECT tablespace_name, SUM(bytes_cached) bytes_cached 
+                        FROM v$temp_extent_pool 
+                        GROUP BY tablespace_name
+                    ) t ON d.tablespace_name = t.tablespace_name
+                    WHERE UPPER(d.tablespace_name) = UPPER(:tablespace_name)
+                """
+            else:
+                query = """
+                    SELECT 
+                        d.status,
+                        d.tablespace_name,
+                        d.contents,
+                        ROUND(NVL(a.bytes / 1024 / 1024 / 1024, 0), 2) as size_gb,
+                        ROUND(NVL(a.bytes - NVL(f.bytes, 0), 0) / 1024 / 1024 / 1024, 2) as used_gb,
+                        ROUND(NVL(f.bytes / 1024 / 1024 / 1024, 0), 2) as free_gb,
+                        ROUND(NVL((a.bytes - NVL(f.bytes, 0)) / a.bytes * 100, 0), 2) as used_percent
+                    FROM sys.dba_tablespaces d
+                    LEFT JOIN (
+                        SELECT tablespace_name, SUM(bytes) bytes 
+                        FROM dba_data_files 
+                        GROUP BY tablespace_name
+                    ) a ON d.tablespace_name = a.tablespace_name
+                    LEFT JOIN (
+                        SELECT tablespace_name, SUM(bytes) bytes 
+                        FROM dba_free_space 
+                        GROUP BY tablespace_name
+                    ) f ON d.tablespace_name = f.tablespace_name
+                    WHERE UPPER(d.tablespace_name) = UPPER(:tablespace_name)
+                """
+
+            logger.info(f"Executing query for tablespace: {tablespace_name} (using {'dba_temp_files' if is_temporary else 'dba_data_files'})")
             cursor.execute(query, {'tablespace_name': tablespace_name})
             logger.info("Query executed successfully")
 
-            # Get column names
-            column_names = [desc[0] for desc in cursor.description]
+            column_names = [desc[0].lower() for desc in cursor.description]
+            row = cursor.fetchone()
 
-            # Fetch results
+            if not row:
+                cursor.close()
+                connection.close()
+                return Response({
+                    'success': False,
+                    'error': f'Tablespace {tablespace_name} not found'
+                }, status=status.HTTP_404_NOT_FOUND)
+
+            tablespace_info = {}
+            for i, value in enumerate(row):
+                tablespace_info[column_names[i]] = value
+
+            is_temporary = tablespace_info.get('contents') == 'TEMPORARY'
+
+            if is_temporary:
+                datafiles_query = """
+                    SELECT
+                        file_name,
+                        ROUND(bytes/1024/1024, 2) as size_mb,
+                        ROUND(bytes/1024/1024/1024, 2) as size_gb,
+                        tablespace_name,
+                        status,
+                        autoextensible,
+                        ROUND(maxbytes/1024/1024, 2) as max_size_mb,
+                        file_id
+                    FROM dba_temp_files
+                    WHERE UPPER(tablespace_name) = UPPER(:tablespace_name)
+                    ORDER BY file_id
+                """
+            else:
+                datafiles_query = """
+                    SELECT
+                        file_name,
+                        ROUND(bytes/1024/1024, 2) as size_mb,
+                        ROUND(bytes/1024/1024/1024, 2) as size_gb,
+                        tablespace_name,
+                        status,
+                        autoextensible,
+                        ROUND(maxbytes/1024/1024, 2) as max_size_mb,
+                        file_id
+                    FROM dba_data_files
+                    WHERE UPPER(tablespace_name) = UPPER(:tablespace_name)
+                    ORDER BY file_id
+                """
+
+            logger.info(f"Fetching {'temp files' if is_temporary else 'datafiles'}")
+            cursor.execute(datafiles_query, {'tablespace_name': tablespace_name})
+
+            datafile_columns = [desc[0] for desc in cursor.description]
             rows = cursor.fetchall()
 
-            # Convert to list of dictionaries
             datafiles = []
             for row in rows:
                 datafile_dict = {}
                 for i, value in enumerate(row):
-                    column_name = column_names[i]
-                    datafile_dict[column_name] = value
+                    datafile_dict[datafile_columns[i]] = value
                 datafiles.append(datafile_dict)
 
             cursor.close()
             connection.close()
 
-            logger.info(f"✅ Successfully fetched {len(datafiles)} datafiles for {tablespace_name}")
+            logger.info(f"✅ Successfully fetched {len(datafiles)} {'temp files' if is_temporary else 'datafiles'} for {tablespace_name}")
             return Response({
                 'success': True,
                 'datafiles': datafiles,
                 'tablespace_name': tablespace_name,
-                'file_count': len(datafiles)
+                'file_count': len(datafiles),
+                'is_temporary': is_temporary,
+                'file_type': 'temp_files' if is_temporary else 'data_files',
+                'status': tablespace_info.get('status'),
+                'contents': tablespace_info.get('contents'),
+                'size_gb': round(tablespace_info.get('size_gb', 0), 2),
+                'used_gb': round(tablespace_info.get('used_gb', 0), 2),
+                'free_gb': round(tablespace_info.get('free_gb', 0), 2),
+                'used_percent': round(tablespace_info.get('used_percent', 0), 2)
             })
 
         except Exception as e:
@@ -2835,8 +3113,7 @@ def get_tablespace_datafiles(request, tablespace_name):
             'success': False,
             'error': 'Failed to process tablespace datafiles request'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-
+    
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
 def get_tablespace_fragmentation(request, tablespace_name):
@@ -3488,28 +3765,52 @@ def get_filesystem_status(request, database_id):
         ssh_client = paramiko.SSHClient()
         ssh_client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
 
+        # Get SSH credentials for application operations
+        ssh_creds = get_ssh_credentials(database, operation_type='application')
+
+        # Validate credentials
+        if not ssh_creds['hostname'] or not ssh_creds['ssh_username'] or not ssh_creds['ssh_password']:
+            return Response({
+                'success': False,
+                'error': 'SSH credentials not configured. Please provide either OS user credentials or Application user credentials.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Validate application user
+        ebs_user = ssh_creds['target_user'] if ssh_creds['needs_sudo_su'] else ssh_creds['ssh_username']
+        if not ebs_user:
+            return Response({
+                'success': False,
+                'error': 'Application user not configured for this database.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        logger.info(f"ADOP Status: Connecting as {ssh_creds['ssh_username']} - Mode: {'TKD' if ssh_creds['needs_sudo_su'] else 'TEST'}")
+
         try:
-            # Connect to application server as the initial user (e.g., mushah)
+            # Connect to application server
             ssh_client.connect(
-                hostname=database.application_hostname,
-                port=database.ssh_port or 22,
-                username=database.os_user_name or database.application_user,
-                password=database.os_user_password or database.application_user_password,
+                hostname=ssh_creds['hostname'],
+                port=ssh_creds['ssh_port'],
+                username=ssh_creds['ssh_username'],
+                password=ssh_creds['ssh_password'],
                 timeout=30
             )
 
-            # Build the command to switch to EBS user and execute adop
-            # First, we need to sudo to the EBS application user (e.g., apebpr1)
-            # Then source the environment and run adop -status -detail
-            ebs_user = database.application_user
-            os_password = database.os_user_password or database.application_user_password
-
-            # Command to sudo to EBS user, source environment, and run adop
-            command = f'''echo "{os_password}" | sudo -S su - {ebs_user} -c "
-source ~/.bash_profile 2>/dev/null || true
+            # Build the adop command
+            adop_cmd = f"""source ~/.bash_profile 2>/dev/null || true
 echo 'r' | . {database.path_of_ebsapps_env} 2>/dev/null || true
-echo '{database.apps_password}' | adop -status -detail 2>&1
+echo '{database.apps_password}' | adop -status -detail 2>&1"""
+
+            # Build full command based on mode
+            if ssh_creds['needs_sudo_su']:
+                # TKD Mode: sudo su to EBS user
+                command = f'''echo "{ssh_creds['ssh_password']}" | sudo -S su - {ebs_user} -c "
+{adop_cmd}
 "'''
+                logger.info(f"TKD Mode: Using sudo su to {ebs_user}")
+            else:
+                # TEST Mode: Direct execution (already logged in as EBS user)
+                command = adop_cmd
+                logger.info(f"TEST Mode: Direct execution as {ebs_user}")
 
             logger.info(f"Executing adop status command for database {database_id}")
 

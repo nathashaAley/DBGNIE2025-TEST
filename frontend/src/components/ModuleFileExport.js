@@ -555,13 +555,11 @@ const ModuleFileExport = ({ onClose, databaseId, databaseName }) => {
               <X size={20} />
             </button>
           </ModalHeader>
-          <ModalBody style={{ padding: 0, flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-            <div style={{ padding: '32px', flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-              <LoadingSpinner>
-                <div className="spinner"></div>
-                <p>Loading available modules...</p>
-              </LoadingSpinner>
-            </div>
+          <ModalBody style={{ padding: '32px', flex: 1, display: 'flex', flexDirection: 'column', overflow: 'auto' }}>
+            <LoadingSpinner>
+              <div className="spinner"></div>
+              <p>Loading available modules...</p>
+            </LoadingSpinner>
           </ModalBody>
         </ModalContent>
       </ModalOverlay>
@@ -640,8 +638,7 @@ const ModuleFileExport = ({ onClose, databaseId, databaseName }) => {
           </button>
         </ModalHeader>
 
-        <ModalBody style={{ padding: 0, flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          <div style={{ padding: '32px', flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <ModalBody style={{ padding: '32px', flex: 1, display: 'flex', flexDirection: 'column', overflow: 'auto' }}>
           {message.text && (
             <Message className={message.type}>
               {message.type === 'success' ? <CheckCircle size={16} /> : <AlertCircle size={16} />}
@@ -748,7 +745,6 @@ const ModuleFileExport = ({ onClose, databaseId, databaseName }) => {
               {progressMessage}
             </div>
           )}
-          </div>
         </ModalBody>
       </ModalContent>
     </ModalOverlay>

@@ -286,11 +286,11 @@ def test_ssh_connection(hostname, port, username, password=None, key_file=None):
             "success": False,
             "error": "SSH library not installed. Please install: pip install paramiko"
         }
-    
+
     try:
         ssh_client = paramiko.SSHClient()
         ssh_client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-        
+
         if key_file:
             ssh_client.connect(
                 hostname=hostname,
@@ -307,10 +307,10 @@ def test_ssh_connection(hostname, port, username, password=None, key_file=None):
                 password=password,
                 timeout=10
             )
-        
+
         ssh_client.close()
         return {"success": True, "message": "SSH connection successful"}
-        
+
     except paramiko.AuthenticationException:
         return {
             "success": False,
@@ -326,3 +326,91 @@ def test_ssh_connection(hostname, port, username, password=None, key_file=None):
             "success": False,
             "error": f"SSH connection failed: {str(e)}"
         }
+
+
+def get_ssh_credentials(database, operation_type='application'):
+    """
+    Get SSH credentials based on instance configuration and operation type.
+
+    This function supports two modes:
+    - TKD Mode: SSH as OS user, then sudo su to target user (db_user or application_user)
+    - TEST Mode: SSH directly as target user (no OS user, no sudo su)
+
+    Args:
+        database: Database model instance
+        operation_type: 'application' or 'database'
+            - 'application': For EBS, ADOP, WebLogic, package export operations
+            - 'database': For alert logs, CPU monitoring, DB-level operations
+
+    Returns:
+        dict with: {
+            'ssh_username': str,       # Username for SSH login
+            'ssh_password': str,       # Password for SSH login
+            'target_user': str or None,# User to sudo su to (None if direct login)
+            'needs_sudo_su': bool,     # Whether sudo su is needed
+            'hostname': str,           # Hostname to connect to
+            'ssh_port': int            # SSH port
+        }
+
+    Example:
+        # For application operations (EBS, ADOP, etc.)
+        creds = get_ssh_credentials(database, operation_type='application')
+
+        # For database operations (alert logs, CPU monitoring, etc.)
+        creds = get_ssh_credentials(database, operation_type='database')
+    """
+    # Determine which user and hostname to use based on operation type
+    if operation_type == 'application':
+        target_user = database.application_user
+        target_password = database.application_user_password
+        hostname = database.application_hostname
+    else:  # database operations
+        target_user = database.db_user
+        target_password = database.db_user_password
+        hostname = database.db_hostname
+
+    # Check if OS user credentials exist (TKD mode)
+    if database.os_user_name and database.os_user_password:
+        # TKD Mode: SSH as OS user, then sudo su to target user
+        return {
+            'ssh_username': database.os_user_name,
+            'ssh_password': database.os_user_password,
+            'target_user': target_user,
+            'needs_sudo_su': True,
+            'hostname': hostname,
+            'ssh_port': database.ssh_port or 22
+        }
+    else:
+        # TEST Mode: SSH directly as target user (no sudo su needed)
+        return {
+            'ssh_username': target_user,
+            'ssh_password': target_password,
+            'target_user': None,
+            'needs_sudo_su': False,
+            'hostname': hostname,
+            'ssh_port': database.ssh_port or 22
+        }
+
+
+def build_ssh_command(cmd, ssh_creds):
+    """
+    Build SSH command with or without sudo su based on credentials.
+
+    Args:
+        cmd: str - The command to execute
+        ssh_creds: dict - Credentials dict from get_ssh_credentials()
+
+    Returns:
+        str - Full command to execute via SSH
+
+    Example:
+        creds = get_ssh_credentials(database, operation_type='database')
+        full_cmd = build_ssh_command('tail -100 /path/to/alert.log', creds)
+        stdin, stdout, stderr = ssh.exec_command(full_cmd)
+    """
+    if ssh_creds['needs_sudo_su'] and ssh_creds['target_user']:
+        # TKD Mode: Use sudo su to switch to target user
+        return f"echo '{ssh_creds['ssh_password']}' | sudo -S su - {ssh_creds['target_user']} -c '{cmd}'"
+    else:
+        # TEST Mode: Execute command directly (already logged in as correct user)
+        return cmd

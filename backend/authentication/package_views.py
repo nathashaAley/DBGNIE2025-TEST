@@ -702,9 +702,21 @@ def fetch_module_file(request):
             # Get SSH connection details (same as log file fetching)
             ssh_host = database.application_hostname
             ssh_port = database.ssh_port if database.ssh_port else 22
-            ssh_user = database.os_user_name
-            ssh_pass = database.os_user_password
             app_user = database.application_user
+
+            # Check if OS user credentials exist (TKD mode) or use application user directly (TEST mode)
+            if database.os_user_name and database.os_user_password:
+                # TKD Mode: SSH as OS user, then sudo to application user
+                ssh_user = database.os_user_name
+                ssh_pass = database.os_user_password
+                needs_sudo = True
+                logger.info(f"🔧 Mode: TKD (will sudo to {app_user})")
+            else:
+                # TEST Mode: SSH directly as application user
+                ssh_user = database.application_user
+                ssh_pass = database.application_user_password
+                needs_sudo = False
+                logger.info(f"🔧 Mode: TEST (direct login as {ssh_user})")
 
             logger.info(f"SSH connection details:")
             logger.info(f"  SSH Host: {ssh_host}")
@@ -713,8 +725,8 @@ def fetch_module_file(request):
             logger.info(f"  SSH Pass: {'*' * len(ssh_pass) if ssh_pass else 'None'}")
             logger.info(f"  App User: {app_user}")
 
-            if not all([ssh_host, ssh_user, ssh_pass, app_user]):
-                logger.error(f"Missing SSH connection details - Host: {ssh_host}, User: {ssh_user}, Pass: {'Yes' if ssh_pass else 'No'}, App User: {app_user}")
+            if not all([ssh_host, ssh_user, ssh_pass]):
+                logger.error(f"Missing SSH connection details - Host: {ssh_host}, User: {ssh_user}, Pass: {'Yes' if ssh_pass else 'No'}")
                 return Response({
                     'status': 'error',
                     'message': 'SSH connection details not configured for this database.'
@@ -723,37 +735,121 @@ def fetch_module_file(request):
             # Determine the specific TOP directory based on the selected module
             module_top_mapping = {
                 'AD': '$AD_TOP',
+                'AK': '$AK_TOP',
+                'ALR': '$ALR_TOP',
+                'AMS': '$AMS_TOP',
                 'AP': '$AP_TOP',
                 'AR': '$AR_TOP',
-                'GL': '$GL_TOP',
-                'FND': '$FND_TOP',
-                'PA': '$PA_TOP',
-                'PO': '$PO_TOP',
-                'INV': '$INV_TOP',
+                'AS': '$AS_TOP',
+                'AX': '$AX_TOP',
+                'BEN': '$BEN_TOP',
+                'BIS': '$BIS_TOP',
+                'BIV': '$BIV_TOP',
+                'BIX': '$BIX_TOP',
                 'BOM': '$BOM_TOP',
-                'WIP': '$WIP_TOP',
+                'BSC': '$BSC_TOP',
+                'CLN': '$CLN_TOP',
+                'CN': '$CN_TOP',
+                'CS': '$CS_TOP',
+                'CSD': '$CSD_TOP',
+                'CSE': '$CSE_TOP',
+                'CSF': '$CSF_TOP',
+                'CSI': '$CSI_TOP',
+                'CSL': '$CSL_TOP',
+                'CSP': '$CSP_TOP',
+                'CSR': '$CSR_TOP',
+                'CSS': '$CSS_TOP',
                 'CST': '$CST_TOP',
+                'CUG': '$CUG_TOP',
+                'CUI': '$CUI_TOP',
+                'CUP': '$CUP_TOP',
+                'CUS': '$CUS_TOP',
+                'CZ': '$CZ_TOP',
+                'DBI': '$DBI_TOP',
+                'EAM': '$EAM_TOP',
+                'EC': '$EC_TOP',
+                'ENG': '$ENG_TOP',
                 'FA': '$FA_TOP',
-                'OE': '$OE_TOP',
-                'SO': '$SO_TOP',
-                'HR': '$PER_TOP',
-                'PER': '$PER_TOP',
-                'QA': '$QA_TOP',
+                'FEM': '$FEM_TOP',
+                'FND': '$FND_TOP',
+                'FPA': '$FPA_TOP',
+                'FRM': '$FRM_TOP',
+                'FTE': '$FTE_TOP',
+                'FV': '$FV_TOP',
+                'GL': '$GL_TOP',
+                'GMA': '$GMA_TOP',
+                'GMD': '$GMD_TOP',
+                'GME': '$GME_TOP',
+                'GMF': '$GMF_TOP',
+                'GMI': '$GMI_TOP',
+                'GML': '$GML_TOP',
+                'GMP': '$GMP_TOP',
+                'GMS': '$GMS_TOP',
+                'GR': '$GR_TOP',
+                'HRI': '$HRI_TOP',
+                'HXT': '$HXT_TOP',
+                'HZ': '$HZ_TOP',
+                'IBA': '$IBA_TOP',
+                'IBU': '$IBU_TOP',
+                'IBY': '$IBY_TOP',
+                'ICX': '$ICX_TOP',
+                'IEB': '$IEB_TOP',
+                'IEC': '$IEC_TOP',
+                'IEM': '$IEM_TOP',
+                'IEO': '$IEO_TOP',
+                'IES': '$IES_TOP',
+                'IEU': '$IEU_TOP',
+                'IEX': '$IEX_TOP',
+                'IGC': '$IGC_TOP',
+                'IGF': '$IGF_TOP',
+                'IGI': '$IGI_TOP',
+                'IGR': '$IGR_TOP',
+                'IGS': '$IGS_TOP',
+                'IGW': '$IGW_TOP',
+                'INV': '$INV_TOP',
+                'ISC': '$ISC_TOP',
+                'JE': '$JE_TOP',
+                'JG': '$JG_TOP',
+                'JL': '$JL_TOP',
+                'JTF': '$JTF_TOP',
                 'MRP': '$MRP_TOP',
                 'MSC': '$MSC_TOP',
-                'ENG': '$ENG_TOP',
-                'GMD': '$GMD_TOP',
+                'OE': '$OE_TOP',
+                'OKE': '$OKE_TOP',
+                'OKL': '$OKL_TOP',
+                'OKS': '$OKS_TOP',
+                'ONT': '$ONT_TOP',
                 'OPI': '$OPI_TOP',
-                'CSD': '$CSD_TOP',
-                'ONT': '$ONT_TOP'
+                'OZF': '$OZF_TOP',
+                'PA': '$PA_TOP',
+                'PER': '$PER_TOP',
+                'PN': '$PN_TOP',
+                'PO': '$PO_TOP',
+                'PON': '$PON_TOP',
+                'POS': '$POS_TOP',
+                'PQH': '$PQH_TOP',
+                'PSA': '$PSA_TOP',
+                'PSP': '$PSP_TOP',
+                'QA': '$QA_TOP',
+                'RG': '$RG_TOP',
+                'SO': '$SO_TOP',
+                'WIP': '$WIP_TOP',
+                'WSH': '$WSH_TOP',
+                'XDP': '$XDP_TOP',
+                'XLA': '$XLA_TOP',
+                'XLE': '$XLE_TOP',
+                'XTR': '$XTR_TOP'
             }
 
             # Get the specific TOP directory for the selected module
             search_dir = module_top_mapping.get(module.upper())
 
             if not search_dir:
-                logger.warning(f"No TOP directory mapping found for module: {module}, using AD_TOP as fallback")
-                search_dir = '$AD_TOP'
+                logger.error(f"No TOP directory mapping found for module: {module}")
+                return Response({
+                    'status': 'error',
+                    'message': f'Module "{module}" is not supported or does not have a TOP directory mapping. Please select a valid module.'
+                }, status=status.HTTP_400_BAD_REQUEST)
 
             logger.info(f"Starting file search for: {file_name}")
             logger.info(f"Module: {module} -> Search directory: {search_dir}")
@@ -783,133 +879,92 @@ def fetch_module_file(request):
                 # First, test basic connectivity and environment
                 logger.info(f"=== BASIC ENVIRONMENT TEST ===")
 
-                # Test environment sourcing
-                env_source_command = f"""sudo -S -u {app_user} bash -c '
-                cd ~
-                echo "Sourcing EBS environment..."
-                echo "Looking for environment file pattern: /oraclesw/INVNPRJ1/fs2/EBSapps/appl/APPS{database.db_name}_*.env"
-                ls -la /oraclesw/INVNPRJ1/fs2/EBSapps/appl/APPS{database.db_name}_*.env 2>&1
-                ENV_FILE=$(ls /oraclesw/INVNPRJ1/fs2/EBSapps/appl/APPS{database.db_name}_*.env 2>/dev/null | head -1)
-                if [ -f "$ENV_FILE" ]; then
-                    echo "Found environment file: $ENV_FILE"
-                    source "$ENV_FILE"
-                    echo "Environment sourced successfully"
-                    echo "AD_TOP = $AD_TOP"
-                    echo "APPL_TOP = $APPL_TOP"
-                else
-                    echo "Environment file not found, trying alternative paths..."
-                    ls -la /oraclesw/INVNPRJ1/fs2/EBSapps/appl/*.env 2>&1 | head -10
-                fi
-                echo "Current user: $(whoami)"
-                '"""
+                # Determine environment file path - use database field if available, otherwise search
+                env_file_path = ""
+                if database.path_of_ebsapps_env and database.path_of_ebsapps_env.strip():
+                    env_file_path = database.path_of_ebsapps_env.strip()
+                    logger.info(f"Using configured environment file path: {env_file_path}")
+                else:
+                    logger.warning(f"No valid path_of_ebsapps_env configured (value: '{database.path_of_ebsapps_env}'), will search common locations")
 
-                logger.info(f"Environment sourcing test:")
-                try:
-                    stdin, stdout, stderr = ssh_client.exec_command(env_source_command, timeout=30)
-                    stdin.write(f"{ssh_pass}\n")
-                    stdin.flush()
-
-                    env_output = stdout.read().decode('utf-8').strip()
-                    env_error = stderr.read().decode('utf-8').strip()
-
-                    logger.info(f"Environment test output: '{env_output}'")
-                    if env_error:
-                        logger.warning(f"Environment test stderr: '{env_error}'")
-
-                except Exception as e:
-                    logger.error(f"Environment test failed: {str(e)}")
-
-                # Search with proper environment sourcing
-                find_command_with_env = f"""sudo -S -u {app_user} bash -c '
-                cd ~
-                ENV_FILE=$(ls /oraclesw/INVNPRJ1/fs2/EBSapps/appl/APPS{database.db_name}_*.env 2>/dev/null | head -1)
-                if [ -f "$ENV_FILE" ]; then
-                    source "$ENV_FILE"
-                    echo "Searching for {file_name} in $AD_TOP"
-                    find $AD_TOP -name "{file_name}" 2>&1
-                else
-                    echo "Environment file not found, cannot search"
-                    exit 1
-                fi
-                '"""
-
-                logger.info(f"=== SEARCHING WITH ENVIRONMENT ===")
-                logger.info(f"Search command with environment sourcing")
+                # Simple interactive approach: sudo su - {app_user}, send 'r', run find
+                logger.info(f"=== SEARCHING FOR FILE ===")
+                logger.info(f"Application user: {app_user}")
+                logger.info(f"Module directory: {search_dir}")
+                logger.info(f"File to find: {file_name}")
 
                 try:
-                    stdin, stdout, stderr = ssh_client.exec_command(find_command_with_env, timeout=60)
-                    stdin.write(f"{ssh_pass}\n")
-                    stdin.flush()
+                    import time
 
-                    output = stdout.read().decode('utf-8').strip()
-                    error_output = stderr.read().decode('utf-8').strip()
+                    if needs_sudo:
+                        # TKD Mode: Use invoke_shell for interactive session with sudo
+                        channel = ssh_client.invoke_shell()
+                        time.sleep(1)
 
-                    logger.info(f"Find output: '{output}'")
-                    if error_output:
-                        logger.warning(f"Find stderr: '{error_output}'")
+                        # Send sudo su command
+                        channel.send(f"sudo su - {app_user}\n")
+                        time.sleep(1)
 
-                    # Try case-insensitive search with environment
-                    case_insensitive_command = f"""sudo -S -u {app_user} bash -c '
-                    cd ~
-                    ENV_FILE=$(ls /oraclesw/INVNPRJ1/fs2/EBSapps/appl/APPS{database.db_name}_*.env 2>/dev/null | head -1)
-                    if [ -f "$ENV_FILE" ]; then
-                        source "$ENV_FILE"
-                        echo "Case-insensitive search for {file_name} in $AD_TOP"
-                        find $AD_TOP -iname "{file_name}" 2>&1
-                    else
-                        echo "Environment file not found for case-insensitive search"
-                    fi
-                    '"""
+                        # Send sudo password
+                        channel.send(f"{ssh_pass}\n")
+                        time.sleep(2)
 
-                    logger.info(f"=== CASE-INSENSITIVE SEARCH WITH ENVIRONMENT ===")
+                        # Send 'r' to select Run filesystem environment
+                        channel.send("r\n")
+                        time.sleep(3)
 
-                    stdin3, stdout3, stderr3 = ssh_client.exec_command(case_insensitive_command, timeout=30)
-                    stdin3.write(f"{ssh_pass}\n")
-                    stdin3.flush()
+                        # Send find command
+                        channel.send(f"cd {search_dir} && find . -name \"{file_name}\"\n")
+                        time.sleep(2)
 
-                    case_output = stdout3.read().decode('utf-8').strip()
-                    logger.info(f"Case-insensitive output: '{case_output}'")
+                        # Send exit
+                        channel.send("exit\n")
+                        time.sleep(1)
 
-                    # Broader search with environment
-                    broader_command = f"""sudo -S -u {app_user} bash -c '
-                    cd ~
-                    ENV_FILE=$(ls /oraclesw/INVNPRJ1/fs2/EBSapps/appl/APPS{database.db_name}_*.env 2>/dev/null | head -1)
-                    if [ -f "$ENV_FILE" ]; then
-                        source "$ENV_FILE"
-                        echo "Broader search for *{file_name.split('.')[0]}* in $AD_TOP"
-                        find $AD_TOP -name "*{file_name.split('.')[0]}*" 2>&1 | head -10
-                    else
-                        echo "Environment file not found for broader search"
-                    fi
-                    '"""
+                        # Read output
+                        output = ""
+                        while channel.recv_ready():
+                            output += channel.recv(4096).decode('utf-8')
 
-                    logger.info(f"=== BROADER SEARCH WITH ENVIRONMENT ===")
+                        channel.close()
+                    else:
+                        # TEST Mode: Use exec_command with source environment
+                        env_path = database.path_of_ebsapps_env.strip().strip('"').strip("'") if database.path_of_ebsapps_env else ""
+                        if env_path:
+                            find_cmd = f"source {env_path} run && cd {search_dir} && find . -name \"{file_name}\""
+                        else:
+                            find_cmd = f"cd {search_dir} && find . -name \"{file_name}\""
 
-                    stdin2, stdout2, stderr2 = ssh_client.exec_command(broader_command, timeout=30)
-                    stdin2.write(f"{ssh_pass}\n")
-                    stdin2.flush()
+                        logger.info(f"TEST Mode: Executing: {find_cmd}")
+                        stdin, stdout, stderr = ssh_client.exec_command(find_cmd)
+                        output = stdout.read().decode('utf-8')
+                        error_output = stderr.read().decode('utf-8')
+                        if error_output:
+                            logger.warning(f"Find stderr: {error_output}")
 
-                    broader_output = stdout2.read().decode('utf-8').strip()
-                    logger.info(f"Broader search output: '{broader_output}'")
+                    logger.info(f"Shell output length: {len(output)} chars")
 
-                    # Collect all found files
-                    all_outputs = [output, case_output, broader_output]
-                    for search_output in all_outputs:
-                        if search_output:
-                            file_paths = search_output.split('\n')
-                            for path in file_paths:
-                                if (path.strip() and
-                                    not path.strip().startswith('find:') and
-                                    not 'password for' in path.lower() and
-                                    not 'sudo:' in path.lower() and
-                                    not 'echo' in path.lower() and
-                                    not 'searching' in path.lower() and
-                                    path.strip().startswith('/')):
-                                    find_results.append(path.strip())
-                                    logger.info(f"Found file: {path.strip()}")
+                    # Extract file paths (lines starting with ./)
+                    output_lines = output.split('\n')
+                    cleaned_output = []
+                    for line in output_lines:
+                        line_clean = line.strip()
+                        if line_clean.startswith('./'):
+                            cleaned_output.append(line_clean)
+                            logger.info(f"Found: {line_clean}")
+
+                    # Parse output for file paths
+                    if cleaned_output:
+                        for path in cleaned_output:
+                            find_results.append(path)
+                            logger.info(f"✓ Found file: {path}")
 
                 except Exception as e:
                     logger.error(f"Find command failed for directory {search_dir}: {str(e)}")
+                    import traceback
+                    logger.error(f"Find command traceback: {traceback.format_exc()}")
+                    logger.error(f"Exception type: {type(e).__name__}")
+                    logger.error(f"Exception args: {e.args}")
 
                 logger.info(f"=== SEARCH COMPLETED ===")
                 logger.info(f"Total files found: {len(find_results)}")
@@ -941,66 +996,192 @@ def fetch_module_file(request):
             logger.info(f"=== READING FILE CONTENT ===")
             logger.info(f"Reading file from: {file_path}")
 
-            # Get file content using cat command with SSH
-            try:
-                logger.info("Establishing new SSH connection for file reading")
-                ssh_client = paramiko.SSHClient()
-                ssh_client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            # Determine if path is relative or absolute
+            is_relative = file_path.startswith('./')
+            logger.info(f"File path is {'relative' if is_relative else 'absolute'}")
 
-                # Connect to SSH server
-                ssh_client.connect(
+            # Get file content using interactive shell (same as log/outfile fetching)
+            try:
+                logger.info("Establishing SSH connection for file reading")
+                ssh_client2 = paramiko.SSHClient()
+                ssh_client2.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+
+                ssh_client2.connect(
                     hostname=ssh_host,
                     port=ssh_port,
                     username=ssh_user,
                     password=ssh_pass,
                     timeout=30
                 )
-                logger.info("SSH connection for file reading established")
+                logger.info("SSH connection established for file reading")
 
-                cat_command_with_env = f"""sudo -S -u {app_user} bash -c '
-                cd ~
-                ENV_FILE=$(ls /oraclesw/INVNPRJ1/fs2/EBSapps/appl/APPS{database.db_name}_*.env 2>/dev/null | head -1)
-                if [ -f "$ENV_FILE" ]; then
-                    source "$ENV_FILE"
-                    echo "Reading file: {file_path}"
-                    cat "{file_path}" 2>&1
-                else
-                    echo "Environment file not found, reading file directly"
-                    cat "{file_path}" 2>&1
-                fi
-                '"""
+                import time
 
-                logger.info(f"Cat command with environment sourcing")
+                if needs_sudo:
+                    # TKD Mode: Use interactive shell
+                    channel2 = ssh_client2.invoke_shell()
+                    time.sleep(1)
 
-                stdin, stdout, stderr = ssh_client.exec_command(cat_command_with_env, timeout=60)
-                stdin.write(f"{ssh_pass}\n")
-                stdin.flush()
+                    # Switch to app user
+                    channel2.send(f"sudo su - {app_user}\n")
+                    time.sleep(1)
+                    channel2.send(f"{ssh_pass}\n")
+                    time.sleep(2)
 
-                full_output = stdout.read().decode('utf-8')
-                error_output = stderr.read().decode('utf-8')
+                    # Select environment
+                    channel2.send("r\n")
+                    time.sleep(3)
 
-                # Split the output to separate the echo message from file content
+                    # Read file - if relative path, cd to search_dir first
+                    if is_relative:
+                        channel2.send(f"cd {search_dir} && cat {file_path}\n")
+                    else:
+                        channel2.send(f"cat {file_path}\n")
+
+                    # Wait and read output (give time for file to be fully output)
+                    time.sleep(3)
+
+                    # Read all available output
+                    full_output = ""
+                    max_reads = 50  # Prevent infinite loop
+                    read_count = 0
+                    while read_count < max_reads:
+                        if channel2.recv_ready():
+                            chunk = channel2.recv(4096).decode('utf-8')
+                            full_output += chunk
+                            time.sleep(0.1)  # Small delay between reads
+                            read_count += 1
+                        else:
+                            # No data ready, wait a bit and check again
+                            time.sleep(0.2)
+                            if not channel2.recv_ready():
+                                break  # No more data coming
+                            read_count += 1
+
+                    # Send exit
+                    channel2.send("exit\n")
+                    time.sleep(1)
+
+                    # Read any remaining output
+                    while channel2.recv_ready():
+                        full_output += channel2.recv(4096).decode('utf-8')
+
+                    channel2.close()
+                else:
+                    # TEST Mode: Use exec_command with source environment
+                    env_path = database.path_of_ebsapps_env.strip().strip('"').strip("'") if database.path_of_ebsapps_env else ""
+                    if is_relative:
+                        cat_cmd = f"cd {search_dir} && cat {file_path}"
+                    else:
+                        cat_cmd = f"cat {file_path}"
+
+                    if env_path:
+                        cat_cmd = f"source {env_path} run && {cat_cmd}"
+
+                    logger.info(f"TEST Mode: Executing: {cat_cmd}")
+                    stdin, stdout, stderr = ssh_client2.exec_command(cat_cmd)
+                    full_output = stdout.read().decode('utf-8')
+                    error_output = stderr.read().decode('utf-8')
+                    if error_output:
+                        logger.warning(f"Cat stderr: {error_output}")
+
+                ssh_client2.close()
+
+                logger.info(f"Raw output length: {len(full_output)} chars")
+                logger.info(f"First 500 chars of output: {full_output[:500]}")
+                logger.info(f"Last 500 chars of output: {full_output[-500:]}")
+
+                # For TEST mode, the output is already the file content (no shell prompts to parse)
+                if not needs_sudo:
+                    file_content = full_output.strip()
+                    logger.info(f"TEST Mode: Direct file content, {len(file_content)} characters")
+
+                    # Check for error in content
+                    if file_content:
+                        error_patterns = ['cat:', 'No such file or directory', 'Permission denied']
+                        is_error = any(p.lower() in file_content.lower() for p in error_patterns)
+                        if is_error:
+                            logger.error(f"Error reading file: {file_content[:200]}")
+                            return Response({
+                                'status': 'error',
+                                'message': f'Failed to read file: {file_content[:200]}'
+                            })
+
+                        # Success - return file content
+                        response = HttpResponse(file_content, content_type='application/octet-stream')
+                        response['Content-Disposition'] = f'attachment; filename="{file_name}"'
+                        response['Content-Length'] = len(file_content.encode('utf-8'))
+                        logger.info(f"User {user.username} successfully fetched file {file_name}")
+                        return response
+                    else:
+                        return Response({
+                            'status': 'error',
+                            'message': 'Failed to read file: File may be empty or inaccessible'
+                        })
+
+                # Extract file content - everything after the cat command line until the next prompt
                 output_lines = full_output.split('\n')
                 file_content_lines = []
-                skip_echo = True
+                capture = False
+
+                import re
 
                 for line in output_lines:
-                    if skip_echo and line.startswith('Reading file:'):
-                        skip_echo = False
+                    # Start capturing after seeing the cat command
+                    # Look for 'cat' followed by the filename (not full path, just the filename)
+                    if not capture and 'cat' in line and file_name in line:
+                        capture = True
                         continue
-                    if not skip_echo:
+
+                    # Stop at shell prompt pattern [user@host dir]$ or [user@host dir]# or when we see 'exit'
+                    if capture:
+                        # Check for shell prompt pattern
+                        if re.match(r'^\[[\w]+@[\w\.\-]+\s+.*\][\$#]', line.strip()) or line.strip() == 'exit':
+                            break
                         file_content_lines.append(line)
 
-                file_content = '\n'.join(file_content_lines)
+                file_content = '\n'.join(file_content_lines).strip()
 
+                logger.info(f"Captured {len(file_content_lines)} lines from file")
                 logger.info(f"File content length: {len(file_content)} characters")
-                if error_output:
-                    logger.warning(f"Cat command stderr: {error_output}")
 
-                ssh_client.close()
-                logger.info("SSH connection for file reading closed")
-
+                # Check for error messages in the content
                 if file_content:
+                    # Check if content starts with cat error messages
+                    error_patterns = [
+                        'cat:',
+                        'Is a directory',
+                        'No such file or directory',
+                        'Permission denied',
+                        'cannot open',
+                        'cannot read',
+                        'not found'
+                    ]
+
+                    is_error = False
+                    error_message = None
+
+                    # Check if content contains error patterns
+                    content_lower = file_content.lower()
+                    for pattern in error_patterns:
+                        if pattern.lower() in content_lower:
+                            is_error = True
+                            # Extract the actual error message
+                            for line in file_content_lines:
+                                if 'cat:' in line.lower():
+                                    error_message = line.strip()
+                                    break
+                            if not error_message:
+                                error_message = file_content.split('\n')[0]  # First line
+                            break
+
+                    if is_error:
+                        logger.error(f"Error reading file: {error_message}")
+                        return Response({
+                            'status': 'error',
+                            'message': f'Failed to read file: {error_message}'
+                        })
+
                     logger.info(f"=== FILE READ SUCCESS ===")
                     logger.info(f"Successfully read {len(file_content)} characters from {file_path}")
 
@@ -1012,17 +1193,20 @@ def fetch_module_file(request):
                     logger.info(f"User {user.username} successfully fetched file {file_name} from {file_path}")
                     return response
                 else:
-                    logger.error(f"File content is empty or unreadable: {error_output}")
+                    logger.error(f"File content is empty or unreadable")
                     return Response({
                         'status': 'error',
-                        'message': f'Failed to read file: {error_output or "File may be empty or inaccessible"}'
+                        'message': 'Failed to read file: File may be empty or inaccessible'
                     })
 
             except Exception as e:
                 logger.error(f"Error reading file: {str(e)}")
                 logger.error(f"File read error traceback: {traceback.format_exc()}")
-                if 'ssh_client' in locals():
-                    ssh_client.close()
+                if 'ssh_client2' in locals():
+                    try:
+                        ssh_client2.close()
+                    except:
+                        pass
                 return Response({
                     'status': 'error',
                     'message': f'Error reading file: {str(e)}'
@@ -1304,6 +1488,103 @@ def fetch_inactive_sessions(request):
 
     except Exception as e:
         logger.error(f"Error in fetch_inactive_sessions: {str(e)}")
+        return Response({
+            'status': 'error',
+            'message': f'An unexpected error occurred: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated])
+def kill_session(request):
+    """Kill an Oracle database session by SID and Serial#."""
+    try:
+        data = request.data
+        user = request.user
+        database_id = data.get('database_id')
+        sid = data.get('sid')
+        serial = data.get('serial')
+
+        if not all([database_id, sid, serial]):
+            return Response({
+                'status': 'error',
+                'message': 'Missing required parameters: database_id, sid, and serial are required'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            database = Database.objects.get(id=database_id)
+
+            # Check if user has access to this database
+            if user.role in ['dba', 'user']:
+                if not user.department or database.client_name.upper() != user.department.upper():
+                    return Response({
+                        'status': 'error',
+                        'message': 'Access denied. Database does not belong to your client.'
+                    }, status=status.HTTP_403_FORBIDDEN)
+
+            # Build connection string
+            host = database.db_hostname or database.application_hostname or 'localhost'
+            port = database.port or 1521
+            service_name = database.service_name or database.db_name
+
+            dsn = cx_Oracle.makedsn(host, port, service_name=service_name)
+            connection = cx_Oracle.connect(
+                user=database.system_username,
+                password=database.system_password,
+                dsn=dsn,
+                threaded=True
+            )
+            cursor = connection.cursor()
+
+            # Execute ALTER SYSTEM KILL SESSION command
+            kill_query = f"ALTER SYSTEM KILL SESSION '{sid},{serial}' IMMEDIATE"
+
+            logger.info(f"User {user.username} attempting to kill session {sid},{serial} on {database.db_name}")
+            logger.info(f"Executing: {kill_query}")
+
+            cursor.execute(kill_query)
+            connection.commit()
+
+            cursor.close()
+            connection.close()
+
+            logger.info(f"✅ Session {sid},{serial} killed successfully by {user.username}")
+
+            return Response({
+                'status': 'success',
+                'message': f'Session {sid},{serial} has been killed successfully'
+            })
+
+        except cx_Oracle.DatabaseError as db_error:
+            error_obj, = db_error.args
+            logger.error(f"Database error while killing session: {error_obj.message}")
+
+            # Handle common errors
+            if 'ORA-00030' in str(error_obj.message):
+                return Response({
+                    'status': 'error',
+                    'message': 'Session not found or already killed'
+                }, status=status.HTTP_404_NOT_FOUND)
+            elif 'ORA-00031' in str(error_obj.message):
+                return Response({
+                    'status': 'error',
+                    'message': 'Session marked for kill - process terminating'
+                })
+            else:
+                return Response({
+                    'status': 'error',
+                    'message': f'Database error: {error_obj.message}'
+                }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        except Exception as db_error:
+            logger.error(f"Error killing session: {str(db_error)}")
+            return Response({
+                'status': 'error',
+                'message': f'Failed to kill session: {str(db_error)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    except Exception as e:
+        logger.error(f"Error in kill_session: {str(e)}")
         return Response({
             'status': 'error',
             'message': f'An unexpected error occurred: {str(e)}'
